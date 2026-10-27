@@ -920,7 +920,7 @@ export function MapWorkspace() {
             <motion.button aria-label="Close memory list" className="fixed inset-0 z-30 bg-[#20251f]/25" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSidebarOpen(false)} />
             <motion.aside initial={{ x: -390 }} animate={{ x: 0 }} exit={{ x: -390 }} transition={{ type: "spring", damping: 28, stiffness: 260 }} className="fixed inset-y-0 left-0 z-40 flex w-[min(370px,92vw)] flex-col bg-[#fbfbf8] shadow-card">
               <div className="flex items-center justify-between border-b border-[#eceee8] px-5 py-5">
-                <div><p className="text-xs uppercase tracking-[.16em] text-[#899184]">Your atlas</p><h2 className="mt-1 font-serif text-2xl">Saved places <span className="font-sans text-sm text-[#9da198]">{pins.length}</span></h2></div>
+                <div><p className="text-xs uppercase tracking-[.16em] text-[#899184]">Your memories</p><h2 className="mt-1 font-serif text-2xl">Saved places <span className="font-sans text-sm text-[#9da198]">{pins.length}</span></h2></div>
                 <button onClick={() => setSidebarOpen(false)} aria-label="Close sidebar" className="rounded-xl p-2 text-[#73806e] hover:bg-[#eef0e9]"><X size={20} /></button>
               </div>
               <div className="space-y-4 px-4 pt-4">
