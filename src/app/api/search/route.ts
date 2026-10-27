@@ -66,7 +66,8 @@ export async function GET(request: Request) {
         ? [{ label, lat: coordinates[1], lng: coordinates[0], placeName: label }]
         : [];
     });
-    return NextResponse.json({ results });
+    const unique = results.filter((result, index) => results.findIndex((other) => other.label === result.label) === index);
+    return NextResponse.json({ results: unique });
   } catch (error) {
     console.error("Place search failed", error);
     return NextResponse.json({ error: "Place search is temporarily unavailable." }, { status: 502 });

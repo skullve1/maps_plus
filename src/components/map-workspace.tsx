@@ -128,6 +128,8 @@ export function MapWorkspace() {
   const [search, setSearch] = useState("");
   const [suggestions, setSuggestions] = useState<SearchResult[]>([]);
   const [searchError, setSearchError] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [enterPending, setEnterPending] = useState(false);
   const [searchPoint, setSearchPoint] = useState<(Point & { nonce: number }) | null>(null);
   const [satellite, setSatellite] = useState(false);
   const [lightbox, setLightbox] = useState(false);
@@ -230,12 +232,15 @@ export function MapWorkspace() {
   useEffect(() => {
     if (selectedSearchResult.current) {
       selectedSearchResult.current = false;
+      setSearching(false);
       return;
     }
     if (search.trim().length < 2) {
+      setSearching(false);
       return;
     }
     const controller = new AbortController();
+    setSearching(true);
     const timer = setTimeout(async () => {
       try {
         setSearchError("");
@@ -245,10 +250,12 @@ export function MapWorkspace() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error ?? "Place search is unavailable.");
         setSuggestions(data.results ?? []);
+        setSearching(false);
       } catch (error) {
         if (controller.signal.aborted) return;
         setSearchError(error instanceof Error ? error.message : "Place search is unavailable.");
         setSuggestions([]);
+        setSearching(false);
       }
     }, 300);
     return () => {
@@ -256,6 +263,13 @@ export function MapWorkspace() {
       controller.abort();
     };
   }, [search]);
+
+  // Enter pressed while results were still loading: pick the first result once they arrive.
+  useEffect(() => {
+    if (!enterPending || searching) return;
+    setEnterPending(false);
+    if (suggestions[0]) chooseSearchResult(suggestions[0], true);
+  }, [enterPending, searching, suggestions]);
 
   useEffect(() => {
     const listener = (event: Event) => showToast((event as CustomEvent<string>).detail, true);
@@ -855,12 +869,13 @@ export function MapWorkspace() {
           <div className="relative">
             <div className="flex items-center gap-2 rounded-2xl bg-white px-4 py-3 shadow-card ring-1 ring-black/[.03]">
               <Search size={18} className="shrink-0 text-[#7c8478]" />
-              <input ref={searchRef} value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setSuggestions([]); if (event.key === "Enter" && suggestions[0]) chooseSearchResult(suggestions[0], true); }} placeholder="Search a place or address" aria-label="Search for a place" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#a3a69f]" />
-              {search && <button onClick={() => { setSearch(""); setSuggestions([]); }} aria-label="Clear search" className="text-[#92978e]"><X size={16} /></button>}
+              <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setEnterPending(false); }} onKeyDown={(event) => { if (event.key === "Escape") { setSuggestions([]); setEnterPending(false); } if (event.key === "Enter") { if (searching) setEnterPending(true); else if (suggestions[0]) chooseSearchResult(suggestions[0], true); } }} placeholder="Search a place or address" aria-label="Search for a place" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#a3a69f]" />
+              {search && <button onClick={() => { setSearch(""); setSuggestions([]); setEnterPending(false); }} aria-label="Clear search" className="text-[#92978e]"><X size={16} /></button>}
             </div>
-            {search.trim().length >= 2 && (suggestions.length > 0 || searchError) && (
+            {search.trim().length >= 2 && (suggestions.length > 0 || searchError || searching) && (
               <div className="absolute left-0 right-0 top-[calc(100%+8px)] overflow-hidden rounded-2xl bg-white p-1.5 shadow-card">
                 {searchError && <p className="px-3 py-2 text-sm text-[#a44c3e]" role="alert">{searchError}</p>}
+                {searching && <p className="px-3 py-2 text-sm text-[#8b9384]" role="status">Searching…</p>}
                 {suggestions.map((result, index) => (
                   <button key={`${result.label}-${index}`} onClick={() => chooseSearchResult(result, true)} className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[#f3f4ef]">
                     <MapPin className="mt-0.5 shrink-0 text-[#819071]" size={17} /><span className="text-sm">{result.label}<span className="mt-0.5 block text-xs text-[#9a9d96]">Jump to place and drop a memory</span></span>
