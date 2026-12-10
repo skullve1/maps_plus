@@ -78,11 +78,11 @@ export function AlbumView({ album, pinTitle, onTrackPlay }: Props) {
 
   return (
     <section className="mt-6" aria-label={`Album for ${pinTitle}`}>
-      <h3 className="text-[10px] font-semibold uppercase tracking-[.19em] text-[#8a9382]">Album</h3>
+      <h3 className="text-[10px] font-semibold uppercase tracking-[.19em] text-fg-muted">Album</h3>
       {photos.length > 0 && (
         <div className="mt-3 grid grid-cols-3 gap-1.5">
           {photos.map((photo, index) => (
-            <button key={photo.id} type="button" aria-label={`Open ${photo.title || `photo ${index + 1}`}`} onClick={() => setViewing(index)} className="relative aspect-square cursor-zoom-in overflow-hidden rounded-xl bg-[#e7e9e1]">
+            <button key={photo.id} type="button" aria-label={`Open ${photo.title || `photo ${index + 1}`}`} onClick={() => setViewing(index)} className="relative aspect-square cursor-zoom-in overflow-hidden rounded-xl bg-sunken">
               <img src={photo.url!} alt={photo.title || `Photo ${index + 1} from ${pinTitle}`} loading="lazy" className="h-full w-full object-cover transition hover:scale-105" />
             </button>
           ))}
@@ -94,11 +94,11 @@ export function AlbumView({ album, pinTitle, onTrackPlay }: Props) {
             const embed = track.url ? getEmbed(track.url, false) : null;
             const playing = playingId === track.id;
             return (
-              <li key={track.id} className="overflow-hidden rounded-xl bg-[#eef0e9]">
+              <li key={track.id} className="overflow-hidden rounded-xl bg-sunken">
                 <div className="flex items-center gap-3 px-3 py-2.5">
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-[#687d61]"><Music2 size={15} /></span>
-                  <span className="min-w-0 flex-1 truncate text-sm text-[#475342]">{track.title || `Track ${index + 1}`}</span>
-                  <button type="button" aria-label={`${playing || embedId === track.id ? "Pause" : "Play"} ${track.title || `track ${index + 1}`}`} onClick={() => toggleTrack(track)} className="grid h-8 w-8 place-items-center rounded-full bg-[#53664e] text-white hover:bg-[#42533e]">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-raised text-brand-fg"><Music2 size={15} /></span>
+                  <span className="min-w-0 flex-1 truncate text-sm text-fg-soft">{track.title || `Track ${index + 1}`}</span>
+                  <button type="button" aria-label={`${playing || embedId === track.id ? "Pause" : "Play"} ${track.title || `track ${index + 1}`}`} onClick={() => toggleTrack(track)} className="grid h-8 w-8 place-items-center rounded-full bg-brand text-white hover:bg-brand-hover">
                     {playing || embedId === track.id ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
                   </button>
                 </div>
@@ -114,11 +114,11 @@ export function AlbumView({ album, pinTitle, onTrackPlay }: Props) {
       {typeof document !== "undefined" && createPortal(<AnimatePresence>
         {current && (
           <motion.div key="album-lightbox" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .18 }} onClick={() => setViewing(null)} role="dialog" aria-modal="true" aria-label={`Album photos for ${pinTitle}`} className="fixed inset-0 z-[55] grid cursor-zoom-out place-items-center bg-black/85 p-4 md:p-10">
-            <button type="button" aria-label="Close photo" onClick={() => setViewing(null)} className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white/90 text-[#56624e]"><X size={18} /></button>
+            <button type="button" aria-label="Close photo" onClick={() => setViewing(null)} className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-raised/90 text-fg-soft"><X size={18} /></button>
             {photos.length > 1 && (
               <>
-                <button type="button" aria-label="Previous photo" onClick={(event) => { event.stopPropagation(); step(-1); }} className="absolute left-3 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-[#56624e]"><ChevronLeft size={22} /></button>
-                <button type="button" aria-label="Next photo" onClick={(event) => { event.stopPropagation(); step(1); }} className="absolute right-3 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-[#56624e]"><ChevronRight size={22} /></button>
+                <button type="button" aria-label="Previous photo" onClick={(event) => { event.stopPropagation(); step(-1); }} className="absolute left-3 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-raised/90 text-fg-soft"><ChevronLeft size={22} /></button>
+                <button type="button" aria-label="Next photo" onClick={(event) => { event.stopPropagation(); step(1); }} className="absolute right-3 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-raised/90 text-fg-soft"><ChevronRight size={22} /></button>
               </>
             )}
             <figure className="flex max-h-full max-w-full flex-col items-center gap-3" onClick={(event) => event.stopPropagation()}>

@@ -3,13 +3,13 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#829071] disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-fg disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        default: "bg-[#53664e] text-white hover:bg-[#42533e]",
-        outline: "border border-[#e3e5df] bg-white text-ink hover:bg-[#f8f8f5]",
-        ghost: "text-[#687d61] hover:bg-[#f1f3ee]"
+        default: "bg-brand text-white hover:bg-brand-hover",
+        outline: "border border-line bg-raised text-fg hover:bg-hover",
+        ghost: "text-brand-fg hover:bg-sunken"
       },
       size: {
         default: "min-h-11 px-4 py-2.5",

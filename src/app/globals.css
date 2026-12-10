@@ -1,17 +1,52 @@
 @import "tailwindcss";
 
+/*
+ * Semantic color tokens. Each is light-dark(<light>, <dark>), resolved by the
+ * root color-scheme: the OS preference by default, or forced by
+ * <html data-theme="light|dark"> (set by the map workspace from the theme toggle).
+ * Use these (bg-surface, text-fg-muted, border-line, ...) instead of raw hex values.
+ */
 @theme {
-  --color-ink: #20251f;
-  --color-moss: #53664e;
-  --color-paper: #f7f7f3;
+  --color-canvas: light-dark(#e9ece5, #151914);
+  --color-surface: light-dark(#fbfbf8, #1c211b);
+  --color-raised: light-dark(#ffffff, #252b24);
+  --color-sunken: light-dark(#eef0e9, #2a3129);
+  --color-sunken-warm: light-dark(#f6ede2, #2f2a23);
+  --color-hover: light-dark(#f3f4ef, #2f362e);
+
+  --color-line: light-dark(#e2e5dd, #353d34);
+  --color-line-strong: light-dark(#c3cbbb, #4d574a);
+
+  --color-fg: light-dark(#232922, #eceee8);
+  --color-fg-soft: light-dark(#59644f, #c3c9bd);
+  --color-fg-muted: light-dark(#7f877a, #979e91);
+  --color-fg-faint: light-dark(#a3a79e, #6d7469);
+
+  --color-brand: light-dark(#53664e, #5f7759);
+  --color-brand-hover: light-dark(#42533e, #6e8768);
+  --color-brand-fg: light-dark(#687d61, #a8bd9f);
+
+  --color-danger: light-dark(#a44c3e, #e3907f);
+  --color-danger-solid: #a44c3e;
+  --color-warn: light-dark(#b58a2a, #e2b75a);
+  --color-inverse: light-dark(#2c342b, #e6e9e2);
+  --color-inverse-fg: light-dark(#ffffff, #1c211b);
+
+  /* Legacy aliases kept so older class names keep working. */
+  --color-ink: var(--color-fg);
+  --color-moss: var(--color-brand);
+  --color-paper: var(--color-surface);
   --color-accent: #d8795b;
-  --shadow-card: 0 16px 48px rgba(28, 36, 30, .13);
+
+  --shadow-card: 0 16px 48px light-dark(rgba(28, 36, 30, .13), rgba(0, 0, 0, .45));
 }
 
-:root { color-scheme: light; }
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: #f7f7f3; color: #20251f; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+body { background: var(--color-surface); color: var(--color-fg); font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid rgba(104,125,97,.4); outline-offset: 2px; }
@@ -27,10 +62,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .memory-marker__image img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .hud-accent { background-color: var(--hud-accent); }
 .hud-accent:hover { background-color: var(--hud-accent-hover); }
-.hud-tint { background-color: var(--hud-tint); color: var(--hud-accent); }
-.hud-text { color: var(--hud-accent); }
-.maplibregl-popup-content { border-radius: 18px !important; padding: 14px !important; box-shadow: 0 14px 36px rgba(28,36,30,.18) !important; }
-.maplibregl-ctrl-group { border-radius: 12px !important; overflow: hidden; box-shadow: 0 5px 20px rgba(28,36,30,.12) !important; }
+.hud-tint { background-color: var(--hud-tint); color: var(--hud-text); }
+.hud-text { color: var(--hud-text); }
+.maplibregl-popup-content { border-radius: 18px !important; padding: 14px !important; background: var(--color-raised) !important; color: var(--color-fg); box-shadow: 0 14px 36px rgba(28,36,30,.18) !important; }
+.maplibregl-ctrl-group { border-radius: 12px !important; overflow: hidden; background: var(--color-raised) !important; box-shadow: 0 5px 20px rgba(28,36,30,.12) !important; }
+:root[data-theme="dark"] .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) hue-rotate(180deg); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1) hue-rotate(180deg); }
+  :root:not([data-theme]) .maplibregl-ctrl-attrib-button { filter: invert(1); }
+}
+.maplibregl-ctrl-group button + button { border-top-color: var(--color-line) !important; }
+.maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--color-raised) 80%, transparent) !important; color: var(--color-fg-muted); }
+.maplibregl-ctrl-attrib a { color: inherit !important; }
+:root[data-theme="dark"] .maplibregl-ctrl-attrib-button { filter: invert(1); }
+.maplibregl-ctrl-scale { background: color-mix(in srgb, var(--color-raised) 80%, transparent) !important; border-color: var(--color-fg-muted) !important; color: var(--color-fg-soft) !important; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
