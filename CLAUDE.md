@@ -54,6 +54,33 @@ Every new feature must handle both modes. Always null-check `createClient()`. In
 - Use the path alias `@/*` → `src/*`. Prettier config is in `.prettierrc.json`.
 - When you change the DB schema, also update `src/types/database.ts`, `src/lib/validation.ts`, the demo data in `src/lib/demo.ts` (if the shape changed) and the JSON export in `src/lib/export.ts`.
 
+## Styling and theme
+
+- **Colors**: use only the semantic tokens in `src/app/globals.css`, such as `bg-surface`, `bg-raised`, `bg-sunken`, `text-fg`, `text-fg-muted`, `border-line`, `bg-brand`, `text-brand-fg` and `text-danger`. Never use raw hex classes like `text-[#53664e]`. Each token is `light-dark(light, dark)`.
+- **Theme switching**: the workspace sets `<html data-theme="light|dark">` from the theme toggle. Other pages follow the OS setting.
+- **Pin colors**: the pin palette and the Sage, Ocean and Berry HUD palettes live in `map-workspace.tsx`. They are data, so they stay as hex values.
+
+## Design roadmap and Impeccable
+
+- **The plan**: the design plan and every open finding (F1–F42) are in `docs/design-roadmap.md`. Work through the passes in order. Tick each box as it lands, and add the new critique score to the score history.
+- **Installing Impeccable**: the design skill is installed per machine, not committed. Install it with `npx impeccable install --providers=claude --project --no-hooks -y`, which writes to `.claude/skills/impeccable` and `.claude/agents/impeccable-*`. Both paths are gitignored. Reload Claude Code afterwards so `/impeccable` appears.
+- **Critiques**: run critiques in demo mode, because the cloud app needs a sign-in. Start the `demo` launch config (port 3001, Supabase env blanked). Only one `next dev` can run per folder, so stop the `dev` server first.
+- **Snapshots**: Impeccable keeps its snapshots in `.impeccable/critique/`, which is gitignored local state. Copy anything worth keeping into the roadmap.
+
+## Dev servers
+
+`.claude/launch.json` defines two configs:
+- `dev`: `npm run dev` on port 3000, cloud mode.
+- `demo`: port 3001, demo mode.
+
 ## Environment
 
 See `.env.example` and the README table. `NEXT_PUBLIC_*` values are inlined at build time (the Dockerfile takes them as build args).
+
+**Never commit secrets.** `.env*` files are gitignored, except `.env.example`, which holds placeholders only. Also keep these out of the repo:
+- the service-role key
+- Supabase access tokens
+- `.claude/settings.local.json`
+- anything under `~/.impeccable`
+
+Before committing, scan staged files for keys and tokens.

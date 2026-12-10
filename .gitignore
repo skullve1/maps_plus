@@ -6,3 +6,8 @@ out/
 .vercel/
 coverage/
 *.tsbuildinfo
+
+# Claude Code: per-machine settings and third-party skill installs
+.claude/settings.local.json
+.claude/skills/impeccable/
+.claude/agents/impeccable-*
