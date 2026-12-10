@@ -1,8 +1,29 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
 import { geocodeQuerySchema } from "@/lib/validation";
 
 export const revalidate = 60;
 const recentRequests = new Map<string, { count: number; startedAt: number }>();
+
+/**
+ * Signed-in users are limited per account. Otherwise (demo mode, or no session)
+ * fall back to the client IP: `x-real-ip`, else the right-most `x-forwarded-for`
+ * hop, which the nearest proxy appends and the client cannot forge. The
+ * left-most hop is client-supplied and trivially spoofed.
+ */
+async function rateLimitKey(request: Request) {
+  const supabase = await createClient();
+  if (supabase) {
+    const {
+      data: { user }
+    } = await supabase.auth.getUser();
+    if (user) return `user:${user.id}`;
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return `ip:${realIp}`;
+  const hops = request.headers.get("x-forwarded-for")?.split(",").map((hop) => hop.trim()).filter(Boolean);
+  return `ip:${hops?.at(-1) ?? "unknown"}`;
+}
 
 export async function GET(request: Request) {
   const parsed = geocodeQuerySchema.safeParse({
@@ -10,14 +31,14 @@ export async function GET(request: Request) {
   });
   if (!parsed.success) return NextResponse.json({ results: [] });
 
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const limitKey = await rateLimitKey(request);
   const now = Date.now();
-  const windowState = recentRequests.get(forwarded);
+  const windowState = recentRequests.get(limitKey);
   if (windowState && now - windowState.startedAt < 60_000 && windowState.count >= 40) {
     return NextResponse.json({ error: "Search limit reached. Try again shortly." }, { status: 429 });
   }
   recentRequests.set(
-    forwarded,
+    limitKey,
     windowState && now - windowState.startedAt < 60_000
       ? { ...windowState, count: windowState.count + 1 }
       : { count: 1, startedAt: now }
