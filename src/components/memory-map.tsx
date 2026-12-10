@@ -75,11 +75,34 @@ export function MemoryMap({ pins, themePreference, pinStyle, selectedPinId, plac
     mapRef.current?.flyTo({
       center: [pin.lng, pin.lat],
       zoom: Math.max(mapRef.current.getZoom(), 12),
-      padding: { top: 0, bottom: 0, left: 0, right: window.innerWidth >= 768 ? 390 : 0 },
+      // Keep the pin visible beside the desktop detail panel / above the mobile bottom sheet.
+      padding: window.innerWidth >= 768
+        ? { top: 0, bottom: 0, left: 0, right: 390 }
+        : { top: 120, bottom: Math.round(window.innerHeight * 0.45), left: 0, right: 0 },
       duration: 1400,
       essential: true
     });
   }, [selectedPinId, pins]);
+
+  // Frame all pins once, the first time the map and some pins are both available,
+  // leaving room for the floating header (top) and the "Add a memory" button (bottom).
+  const [mapLoaded, setMapLoaded] = useState(false);
+  const didFitPins = useRef(false);
+  useEffect(() => {
+    if (!mapLoaded || didFitPins.current || pins.length === 0 || selectedPinId) return;
+    didFitPins.current = true;
+    const lngs = pins.map((pin) => pin.lng);
+    const lats = pins.map((pin) => pin.lat);
+    const mobile = window.innerWidth < 768;
+    mapRef.current?.fitBounds(
+      [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+      {
+        padding: { top: mobile ? 150 : 100, bottom: mobile ? 110 : 100, left: 60, right: 60 },
+        maxZoom: 10,
+        duration: 0
+      }
+    );
+  }, [mapLoaded, pins, selectedPinId]);
 
   useEffect(() => {
     if (!searchPoint) return;
@@ -145,6 +168,7 @@ export function MemoryMap({ pins, themePreference, pinStyle, selectedPinId, plac
       onTouchEnd={clearLongPress}
       onMouseLeave={clearLongPress}
       onLoad={() => {
+        setMapLoaded(true);
         const pin = focusedPinRef.current;
         if (pin) mapRef.current?.flyTo({ center: [pin.lng, pin.lat], zoom: 12 });
       }}

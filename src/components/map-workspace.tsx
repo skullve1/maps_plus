@@ -44,10 +44,11 @@ const initialDraft = (point: Point, placeName: string | null = null): Draft => (
   is_public: false
 });
 const palette = ["#d8795b", "#e5a94d", "#829071", "#536f82", "#9b7896", "#ce6d7c", "#4d8792", "#434b45"];
-const hudPalettes: Record<HudStyle, { label: string; accent: string; hover: string; tint: string }> = {
-  sage: { label: "Sage", accent: "#53664e", hover: "#42533e", tint: "#eef1e9" },
-  ocean: { label: "Ocean", accent: "#3d6678", hover: "#315463", tint: "#e9f1f3" },
-  berry: { label: "Berry", accent: "#81576f", hover: "#69465b", tint: "#f3edf1" }
+// accent/hover fill solid buttons (white text); tint and text are light-dark() pairs for icons on surfaces.
+const hudPalettes: Record<HudStyle, { label: string; accent: string; hover: string; tint: string; text: string }> = {
+  sage: { label: "Sage", accent: "#53664e", hover: "#42533e", tint: "light-dark(#eef1e9, #283126)", text: "light-dark(#53664e, #a8bd9f)" },
+  ocean: { label: "Ocean", accent: "#3d6678", hover: "#315463", tint: "light-dark(#e9f1f3, #1f2e36)", text: "light-dark(#3d6678, #8dbbd0)" },
+  berry: { label: "Berry", accent: "#81576f", hover: "#69465b", tint: "light-dark(#f3edf1, #33252e)", text: "light-dark(#81576f, #d7a7c3)" }
 };
 const storeKey = "map-of-memories-demo-v1";
 const emptyPins: MemoryPin[] = [];
@@ -174,6 +175,19 @@ export function MapWorkspace() {
 
   useEffect(() => setLightbox(false), [selectedPinId]);
 
+  // Escape peels back one layer at a time. The editor is excluded so a draft is never lost by accident.
+  useEffect(() => {
+    if (lightbox || editor) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (sidebarOpen) setSidebarOpen(false);
+      else if (placingPin) setPlacingPin(false);
+      else if (selectedPinId) setSelectedPinId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lightbox, editor, sidebarOpen, placingPin, selectedPinId, setSelectedPinId]);
+
   useEffect(() => {
     if (!showPublicPins && selectedPinId && !pins.some((pin) => pin.id === selectedPinId)) setSelectedPinId(null);
   }, [showPublicPins, selectedPinId, pins, setSelectedPinId]);
@@ -183,6 +197,13 @@ export function MapWorkspace() {
     setSongLink("");
   }, [editorOpen]);
   const effectiveDark = mapTheme === "dark" || (mapTheme === "system" && systemDark);
+
+  // Drive the whole UI's color tokens (globals.css light-dark()) from the same theme as the map.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = effectiveDark ? "dark" : "light";
+    return () => { delete root.dataset.theme; };
+  }, [effectiveDark]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -833,11 +854,12 @@ export function MapWorkspace() {
 
   return (
     <main
-      className="relative h-[100dvh] min-h-[520px] overflow-hidden bg-[#e9ece5] text-ink"
+      className="relative h-[100dvh] min-h-[520px] overflow-hidden bg-canvas text-fg"
       style={{
         "--hud-accent": hudPalettes[hudStyle].accent,
         "--hud-accent-hover": hudPalettes[hudStyle].hover,
-        "--hud-tint": hudPalettes[hudStyle].tint
+        "--hud-tint": hudPalettes[hudStyle].tint,
+        "--hud-text": hudPalettes[hudStyle].text
       } as React.CSSProperties}
     >
       <div className="absolute inset-0">
@@ -859,26 +881,26 @@ export function MapWorkspace() {
       </div>
 
       <header className={`pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3 transition-[padding] duration-300 sm:p-5 ${sidebarOpen ? "z-[35] md:pl-[390px]" : "z-20"}`}>
-        <div className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-white/95 px-3 py-2.5 shadow-card backdrop-blur sm:px-4 md:hidden">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-2xl bg-raised/95 px-3 py-2.5 shadow-card backdrop-blur sm:px-4 md:hidden">
           <span className="hud-tint grid h-9 w-9 place-items-center rounded-xl"><MapPin size={20} fill="currentColor" /></span>
-          <span className="hidden sm:block"><span className="block font-serif text-base font-semibold leading-5">memory map</span><span className="text-[10px] uppercase tracking-[.18em] text-[#90958c]">keep a place close</span></span>
-          <button className="ml-1 grid h-9 w-9 place-items-center rounded-xl text-[#647160] hover:bg-[#f1f3ee] md:hidden" aria-label="Open memory list" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
+          <span className="hidden sm:block"><span className="block font-serif text-base font-semibold leading-5">memory map</span><span className="text-[10px] uppercase tracking-[.18em] text-fg-muted">keep a place close</span></span>
+          <button className="ml-1 grid h-9 w-9 place-items-center rounded-xl text-fg-soft hover:bg-sunken md:hidden" aria-label="Open memory list" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
         </div>
 
         <div className={`pointer-events-auto absolute left-3 top-[76px] w-[calc(100%-24px)] sm:max-md:top-[76px] sm:max-md:w-[calc(100%-24px)] md:left-[calc(50%+84px)] md:top-5 md:w-[min(460px,calc(100vw-530px))] md:-translate-x-1/2 transition-[margin] duration-300 ${sidebarOpen ? "md:ml-[185px]" : ""}`}>
           <div className="relative">
-            <div className="flex items-center gap-2 rounded-2xl bg-white px-4 py-3 shadow-card ring-1 ring-black/[.03]">
-              <Search size={18} className="shrink-0 text-[#7c8478]" />
-              <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setEnterPending(false); }} onKeyDown={(event) => { if (event.key === "Escape") { setSuggestions([]); setEnterPending(false); } if (event.key === "Enter") { if (searching) setEnterPending(true); else if (suggestions[0]) chooseSearchResult(suggestions[0], true); } }} placeholder="Search a place or address" aria-label="Search for a place" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#a3a69f]" />
-              {search && <button onClick={() => { setSearch(""); setSuggestions([]); setEnterPending(false); }} aria-label="Clear search" className="text-[#92978e]"><X size={16} /></button>}
+            <div className="flex items-center gap-2 rounded-2xl bg-raised px-4 py-3 shadow-card ring-1 ring-black/[.03]">
+              <Search size={18} className="shrink-0 text-fg-muted" />
+              <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setEnterPending(false); }} onKeyDown={(event) => { if (event.key === "Escape") { if (suggestions.length > 0) event.preventDefault(); setSuggestions([]); setEnterPending(false); } if (event.key === "Enter") { if (searching) setEnterPending(true); else if (suggestions[0]) chooseSearchResult(suggestions[0], true); } }} placeholder="Search a place or address" aria-label="Search for a place" className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-faint" />
+              {search && <button onClick={() => { setSearch(""); setSuggestions([]); setEnterPending(false); }} aria-label="Clear search" className="text-fg-muted"><X size={16} /></button>}
             </div>
             {search.trim().length >= 2 && (suggestions.length > 0 || searchError || searching) && (
-              <div className="absolute left-0 right-0 top-[calc(100%+8px)] overflow-hidden rounded-2xl bg-white p-1.5 shadow-card">
-                {searchError && <p className="px-3 py-2 text-sm text-[#a44c3e]" role="alert">{searchError}</p>}
-                {searching && <p className="px-3 py-2 text-sm text-[#8b9384]" role="status">Searching…</p>}
+              <div className="absolute left-0 right-0 top-[calc(100%+8px)] overflow-hidden rounded-2xl bg-raised p-1.5 shadow-card">
+                {searchError && <p className="px-3 py-2 text-sm text-danger" role="alert">{searchError}</p>}
+                {searching && <p className="px-3 py-2 text-sm text-fg-muted" role="status">Searching…</p>}
                 {suggestions.map((result, index) => (
-                  <button key={`${result.label}-${index}`} onClick={() => chooseSearchResult(result, true)} className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[#f3f4ef]">
-                    <MapPin className="mt-0.5 shrink-0 text-[#819071]" size={17} /><span className="text-sm">{result.label}<span className="mt-0.5 block text-xs text-[#9a9d96]">Jump to place and drop a memory</span></span>
+                  <button key={`${result.label}-${index}`} onClick={() => chooseSearchResult(result, true)} className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-hover">
+                    <MapPin className="mt-0.5 shrink-0 text-brand-fg" size={17} /><span className="text-sm">{result.label}<span className="mt-0.5 block text-xs text-fg-muted">Jump to place and drop a memory</span></span>
                   </button>
                 ))}
               </div>
@@ -889,21 +911,21 @@ export function MapWorkspace() {
         <div className="pointer-events-auto flex gap-2">
           <button
             onClick={() => setMapTheme(effectiveDark ? "light" : "dark")}
-            aria-label={`Switch to ${effectiveDark ? "light" : "dark"} map`}
-            title={`Switch to ${effectiveDark ? "light" : "dark"} map`}
-            className="hud-text grid h-11 w-11 place-items-center rounded-2xl bg-white shadow-card transition hover:-translate-y-0.5"
+            aria-label={`Switch to ${effectiveDark ? "light" : "dark"} theme`}
+            title={`Switch to ${effectiveDark ? "light" : "dark"} theme`}
+            className="hud-text grid h-11 w-11 place-items-center rounded-2xl bg-raised shadow-card transition hover:-translate-y-0.5"
           >
             {effectiveDark ? <Sun size={19} /> : <Moon size={19} />}
           </button>
-          <button onClick={() => setShowPublicPins(!showPublicPins)} aria-pressed={showPublicPins} aria-label="Show public memories from others" title={showPublicPins ? "Hide public memories from others" : "Show public memories from others"} className={`relative grid h-11 w-11 place-items-center rounded-2xl shadow-card transition hover:-translate-y-0.5 ${showPublicPins ? "hud-accent text-white" : "hud-text bg-white"}`}><Globe size={19} />{showPublicPins && publicPins.length > 0 && <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-[#d8795b] px-1 text-center text-[10px] font-bold leading-[18px] text-white">{publicPins.length}</span>}</button>
-          <button onClick={() => setSatellite((value) => !value)} aria-pressed={satellite} aria-label="Toggle satellite view" title={satellite ? "Switch to street map" : "Switch to satellite"} className={`grid h-11 w-11 place-items-center rounded-2xl shadow-card transition hover:-translate-y-0.5 ${satellite ? "hud-accent text-white" : "hud-text bg-white"}`}><Layers size={19} /></button>
+          <button onClick={() => setShowPublicPins(!showPublicPins)} aria-pressed={showPublicPins} aria-label="Show public memories from others" title={showPublicPins ? "Hide public memories from others" : "Show public memories from others"} className={`relative grid h-11 w-11 place-items-center rounded-2xl shadow-card transition hover:-translate-y-0.5 ${showPublicPins ? "hud-accent text-white" : "hud-text bg-raised"}`}><Globe size={19} />{showPublicPins && publicPins.length > 0 && <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-[18px] text-white">{publicPins.length}</span>}</button>
+          <button onClick={() => setSatellite((value) => !value)} aria-pressed={satellite} aria-label="Toggle satellite view" title={satellite ? "Switch to street map" : "Switch to satellite"} className={`grid h-11 w-11 place-items-center rounded-2xl shadow-card transition hover:-translate-y-0.5 ${satellite ? "hud-accent text-white" : "hud-text bg-raised"}`}><Layers size={19} /></button>
           <button
             onClick={() => { setSidebarOpen(true); setShowSettings(true); }}
             aria-label="Open settings"
             title="Settings"
-            className="hud-text grid h-11 w-11 place-items-center rounded-2xl bg-white shadow-card transition hover:-translate-y-0.5"
+            className="hud-text grid h-11 w-11 place-items-center rounded-2xl bg-raised shadow-card transition hover:-translate-y-0.5"
           ><Settings2 size={19} /></button>
-          <button onClick={() => setSidebarOpen(true)} aria-label="Browse memories" title="Browse memories" className="hud-text hidden h-11 items-center gap-2 rounded-2xl bg-white px-4 text-sm font-medium shadow-card transition hover:-translate-y-0.5 sm:flex"><MapIcon size={17} /><span>{pins.length}</span></button>
+          <button onClick={() => setSidebarOpen(true)} aria-label="Browse memories" title="Browse memories" className="hud-text hidden h-11 items-center gap-2 rounded-2xl bg-raised px-4 text-sm font-medium shadow-card transition hover:-translate-y-0.5 sm:flex"><MapIcon size={17} /><span>{pins.length}</span></button>
         </div>
       </header>
 
@@ -919,94 +941,94 @@ export function MapWorkspace() {
       </button>
 
       {cloudEnabled && !signedOut && query.isLoading && (
-        <div className="absolute left-1/2 top-24 z-20 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-sm text-[#687d61] shadow-card">Loading your memories…</div>
+        <div className="absolute left-1/2 top-24 z-20 -translate-x-1/2 rounded-full bg-raised px-4 py-2 text-sm text-brand-fg shadow-card">Loading your memories…</div>
       )}
       {signedOut && (
-        <div className="absolute left-1/2 top-24 z-20 flex -translate-x-1/2 items-center gap-4 rounded-2xl bg-white px-5 py-3 shadow-card">
-          <span className="text-sm text-[#53664e]">Sign in to open your personal map.</span>
-          <a className="rounded-xl bg-[#53664e] px-4 py-2 text-sm font-semibold text-white" href="/sign-in">Sign in</a>
+        <div className="absolute left-1/2 top-24 z-20 flex -translate-x-1/2 items-center gap-4 rounded-2xl bg-raised px-5 py-3 shadow-card">
+          <span className="text-sm text-brand-fg">Sign in to open your personal map.</span>
+          <a className="rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white" href="/sign-in">Sign in</a>
         </div>
       )}
-      {!cloudEnabled && <div className="absolute right-4 top-[76px] z-10 hidden rounded-full bg-white/90 px-3 py-1.5 text-[11px] text-[#757b71] shadow-sm sm:block">Local demo · saved in this browser</div>}
+      {!cloudEnabled && <div className="absolute right-4 top-[76px] z-10 hidden rounded-full bg-raised/90 px-3 py-1.5 text-[11px] text-fg-muted shadow-sm sm:block">Local demo · saved in this browser</div>}
 
       <AnimatePresence>
         {sidebarOpen && (
           <>
-            <motion.button aria-label="Close memory list" className="fixed inset-0 z-30 bg-[#20251f]/25" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSidebarOpen(false)} />
-            <motion.aside initial={{ x: -390 }} animate={{ x: 0 }} exit={{ x: -390 }} transition={{ type: "spring", damping: 28, stiffness: 260 }} className="fixed inset-y-0 left-0 z-40 flex w-[min(370px,92vw)] flex-col bg-[#fbfbf8] shadow-card">
-              <div className="flex items-center justify-between border-b border-[#eceee8] px-5 py-5">
-                <div><p className="text-xs uppercase tracking-[.16em] text-[#899184]">Your memories</p><h2 className="mt-1 font-serif text-2xl">Saved places <span className="font-sans text-sm text-[#9da198]">{pins.length}</span></h2></div>
-                <button onClick={() => setSidebarOpen(false)} aria-label="Close sidebar" className="rounded-xl p-2 text-[#73806e] hover:bg-[#eef0e9]"><X size={20} /></button>
+            <motion.button aria-label="Close memory list" className="fixed inset-0 z-30 bg-black/30" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSidebarOpen(false)} />
+            <motion.aside initial={{ x: -390 }} animate={{ x: 0 }} exit={{ x: -390 }} transition={{ type: "spring", damping: 28, stiffness: 260 }} className="fixed inset-y-0 left-0 z-40 flex w-[min(370px,92vw)] flex-col bg-surface shadow-card">
+              <div className="flex items-center justify-between border-b border-line px-5 py-5">
+                <div><p className="text-xs uppercase tracking-[.16em] text-fg-muted">Your memories</p><h2 className="mt-1 font-serif text-2xl">Saved places <span className="font-sans text-sm text-fg-muted">{pins.length}</span></h2></div>
+                <button onClick={() => setSidebarOpen(false)} aria-label="Close sidebar" className="rounded-xl p-2 text-fg-muted hover:bg-sunken"><X size={20} /></button>
               </div>
               <div className="space-y-4 px-4 pt-4">
-                <div className="flex items-center gap-2 rounded-xl border border-[#e5e7e0] bg-white px-3 py-2.5"><Search size={16} className="text-[#9ca197]" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter memories" aria-label="Filter memories" className="min-w-0 flex-1 bg-transparent text-sm outline-none" /><SlidersHorizontal size={15} className="text-[#a0a49c]" /></div>
+                <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2.5"><Search size={16} className="text-fg-muted" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter memories" aria-label="Filter memories" className="min-w-0 flex-1 bg-transparent text-sm outline-none" /><SlidersHorizontal size={15} className="text-fg-faint" /></div>
                 <div className="flex items-center justify-between gap-2">
-                  <select aria-label="Filter by collection" value={activeCollection} onChange={(event) => setActiveCollection(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-[#e5e7e0] bg-white px-3 py-2.5 text-sm text-[#596253]">
+                  <select aria-label="Filter by collection" value={activeCollection} onChange={(event) => setActiveCollection(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-line bg-raised px-3 py-2.5 text-sm text-fg-soft">
                     <option value="all">All collections</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
                   </select>
                   <button onClick={createCollection} title="Create collection" aria-label="Create collection" className="hud-tint grid h-10 w-10 shrink-0 place-items-center rounded-xl"><FolderPlus size={18} /></button>
                 </div>
                 {collections.length > 0 && <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                  {collections.map((collection) => <button key={collection.id} onClick={() => setHiddenCollections((current) => { const next = new Set(current); if (next.has(collection.id)) next.delete(collection.id); else next.add(collection.id); return next; })} className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] ${hiddenCollections.has(collection.id) ? "border-[#e6e8e2] text-[#a6aaa1]" : "border-[#e0e5db] bg-white text-[#64705e]"}`}><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: collection.color }} />{collection.name}</button>)}
+                  {collections.map((collection) => <button key={collection.id} onClick={() => setHiddenCollections((current) => { const next = new Set(current); if (next.has(collection.id)) next.delete(collection.id); else next.add(collection.id); return next; })} className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] ${hiddenCollections.has(collection.id) ? "border-line text-fg-faint" : "border-line bg-raised text-fg-soft"}`}><span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: collection.color }} />{collection.name}</button>)}
                 </div>}
               </div>
               <div className="no-scrollbar flex-1 space-y-1 overflow-y-auto px-3 py-3">
                 {visiblePins.length === 0 ? (
-                  <div className="px-5 py-14 text-center"><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#edf0e8] text-[#829071]"><Compass /></span><p className="mt-4 font-serif text-lg">A little room for a memory</p><p className="mt-1 text-sm text-[#93998f]">Click on the map to save a place.</p></div>
+                  <div className="px-5 py-14 text-center"><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-sunken text-brand-fg"><Compass /></span><p className="mt-4 font-serif text-lg">A little room for a memory</p><p className="mt-1 text-sm text-fg-muted">Click on the map to save a place.</p></div>
                 ) : visiblePins.map((pin) => (
-                  <button key={pin.id} onClick={() => focusPin(pin)} className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition hover:bg-white ${selectedPinId === pin.id ? "bg-white shadow-sm ring-1 ring-[#e9ebe5]" : ""}`}>
+                  <button key={pin.id} onClick={() => focusPin(pin)} className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition hover:bg-raised ${selectedPinId === pin.id ? "bg-raised shadow-sm ring-1 ring-line" : ""}`}>
                     <span className="relative grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl" style={{ background: `${pin.color}24`, color: pin.color }}>
                       {pin.image_url ? <Image className="object-cover" src={pin.image_url} alt="" fill sizes="48px" unoptimized /> : <MapPin size={20} fill="currentColor" />}
                     </span>
-                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-[#333a31]">{pin.title}</span><span className="mt-1 block truncate text-xs text-[#91968d]">{pin.place_name ?? `${pin.lat.toFixed(3)}, ${pin.lng.toFixed(3)}`}</span></span>
-                    {pin.audio_url && <Music2 size={15} className="shrink-0 text-[#85917c]" />}
-                    <ChevronRight size={16} className="shrink-0 text-[#b4b8b0]" />
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-fg">{pin.title}</span><span className="mt-1 block truncate text-xs text-fg-muted">{pin.place_name ?? `${pin.lat.toFixed(3)}, ${pin.lng.toFixed(3)}`}</span></span>
+                    {pin.audio_url && <Music2 size={15} className="shrink-0 text-fg-muted" />}
+                    <ChevronRight size={16} className="shrink-0 text-fg-faint" />
                   </button>
                 ))}
               </div>
-              <div className="space-y-3 border-t border-[#eceee8] p-4">
+              <div className="space-y-3 border-t border-line p-4">
                 {collections.map((collection) => <div key={`share-${collection.id}`} className="flex items-center gap-2 text-xs">
-                  <button onClick={() => void toggleCollectionShare(collection)} className="flex min-w-0 items-center gap-2 text-left text-[#737b6e] hover:text-[#53664e]"><Share2 size={14} />{collection.is_public ? "Copy link" : "Share"} · {collection.name}</button>
-                  <span className="ml-auto text-[#9a9f96]">{collection.is_public ? "Public" : "Private"}</span>
-                  {collection.is_public && <button onClick={() => void makeCollectionPrivate(collection)} className="text-[#8b6056] hover:underline">Make private</button>}
+                  <button onClick={() => void toggleCollectionShare(collection)} className="flex min-w-0 items-center gap-2 text-left text-fg-muted hover:text-brand-fg"><Share2 size={14} />{collection.is_public ? "Copy link" : "Share"} · {collection.name}</button>
+                  <span className="ml-auto text-fg-muted">{collection.is_public ? "Public" : "Private"}</span>
+                  {collection.is_public && <button onClick={() => void makeCollectionPrivate(collection)} className="text-danger hover:underline">Make private</button>}
                 </div>)}
-                        {publicLink && <div className="flex items-center gap-2 rounded-xl bg-[#f0f2ec] p-2"><input aria-label="Public collection link" readOnly value={publicLink} className="min-w-0 flex-1 bg-transparent text-[10px] text-[#626d5d]" /><button onClick={() => void navigator.clipboard.writeText(publicLink).then(() => showToast("Share link copied")).catch((error: unknown) => { console.error("Clipboard copy failed", error); showToast("Select and copy the link.", true); })} className="shrink-0 text-xs font-semibold text-[#53664e]">Copy</button></div>}
+                        {publicLink && <div className="flex items-center gap-2 rounded-xl bg-sunken p-2"><input aria-label="Public collection link" readOnly value={publicLink} className="min-w-0 flex-1 bg-transparent text-[10px] text-fg-soft" /><button onClick={() => void navigator.clipboard.writeText(publicLink).then(() => showToast("Share link copied")).catch((error: unknown) => { console.error("Clipboard copy failed", error); showToast("Select and copy the link.", true); })} className="shrink-0 text-xs font-semibold text-brand-fg">Copy</button></div>}
                 <div className="flex gap-2">
-                  <button onClick={exportData} className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#e2e5dd] bg-white py-2.5 text-xs font-medium text-[#64705e] hover:bg-[#f5f6f2]"><ArrowDownToLine size={15} />Export JSON</button>
-                  <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#e2e5dd] bg-white py-2.5 text-xs font-medium text-[#64705e] hover:bg-[#f5f6f2]"><Plus size={15} />Import JSON<input type="file" accept="application/json,.json" className="sr-only" onChange={(event) => void importData(event)} /></label>
+                  <button onClick={exportData} className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-raised py-2.5 text-xs font-medium text-fg-soft hover:bg-hover"><ArrowDownToLine size={15} />Export JSON</button>
+                  <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-raised py-2.5 text-xs font-medium text-fg-soft hover:bg-hover"><Plus size={15} />Import JSON<input type="file" accept="application/json,.json" className="sr-only" onChange={(event) => void importData(event)} /></label>
                 </div>
-                <div className="flex items-center justify-between pt-1 text-xs text-[#92988d]">
+                <div className="flex items-center justify-between pt-1 text-xs text-fg-muted">
                   <button className="hud-text flex items-center gap-1.5" aria-expanded={showSettings} onClick={() => setShowSettings((value) => !value)}><Settings2 size={14} /> Settings <ChevronDown size={13} /></button>
-                  {cloudEnabled ? <button onClick={() => void supabase?.auth.signOut().then(() => location.reload())} className="hover:text-[#53664e]">Sign out</button> : <Link href="/sign-in" className="hover:text-[#53664e]">Connect account</Link>}
+                  {cloudEnabled ? <button onClick={() => void supabase?.auth.signOut().then(() => location.reload())} className="hover:text-brand-fg">Sign out</button> : <Link href="/sign-in" className="hover:text-brand-fg">Connect account</Link>}
                 </div>
                 {showSettings && (
-                  <div className="space-y-3 rounded-xl bg-[#f7f8f5] p-3">
+                  <div className="space-y-3 rounded-xl bg-sunken p-3">
                     <fieldset>
-                      <legend className="text-xs font-semibold text-[#606a59]">Pin shape</legend>
+                      <legend className="text-xs font-semibold text-fg-soft">Pin shape</legend>
                       <div className="mt-2 grid grid-cols-2 gap-2">
                         {([
                           ["teardrop", "Classic"],
                           ["square", "Rounded square"]
                         ] as const satisfies readonly [PinStyle, string][]).map(([style, label]) => (
-                          <button key={style} type="button" aria-pressed={pinStyle === style} onClick={() => setPinStyle(style)} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs ${pinStyle === style ? "border-[#aeb9a5] bg-white font-semibold text-[#4d5c46]" : "border-transparent bg-white/60 text-[#747c70]"}`}>
-                            <span className={`h-5 w-5 shrink-0 border-[3px] border-white bg-[#829071] shadow-sm ${style === "square" ? "rounded-md" : "rounded-full rounded-bl-sm rotate-[-45deg]"}`} />
+                          <button key={style} type="button" aria-pressed={pinStyle === style} onClick={() => setPinStyle(style)} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs ${pinStyle === style ? "border-line-strong bg-raised font-semibold text-fg-soft" : "border-transparent bg-raised/60 text-fg-muted"}`}>
+                            <span className={`h-5 w-5 shrink-0 border-[3px] border-white bg-brand shadow-sm ${style === "square" ? "rounded-md" : "rounded-full rounded-bl-sm rotate-[-45deg]"}`} />
                             {label}
                           </button>
                         ))}
                       </div>
                     </fieldset>
                     <fieldset>
-                      <legend className="text-xs font-semibold text-[#606a59]">HUD colors</legend>
+                      <legend className="text-xs font-semibold text-fg-soft">HUD colors</legend>
                       <div className="mt-2 grid grid-cols-3 gap-2">
                         {(Object.entries(hudPalettes) as [HudStyle, (typeof hudPalettes)[HudStyle]][]).map(([style, colors]) => (
-                          <button key={style} type="button" aria-pressed={hudStyle === style} onClick={() => setHudStyle(style)} className={`flex items-center gap-1.5 rounded-lg border px-2 py-2 text-xs ${hudStyle === style ? "border-[#aeb9a5] bg-white font-semibold text-[#4d5c46]" : "border-transparent bg-white/60 text-[#747c70]"}`}>
+                          <button key={style} type="button" aria-pressed={hudStyle === style} onClick={() => setHudStyle(style)} className={`flex items-center gap-1.5 rounded-lg border px-2 py-2 text-xs ${hudStyle === style ? "border-line-strong bg-raised font-semibold text-fg-soft" : "border-transparent bg-raised/60 text-fg-muted"}`}>
                             <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: colors.accent }} />
                             {colors.label}
                           </button>
                         ))}
                       </div>
                     </fieldset>
-                    <label className="flex items-center justify-between rounded-lg bg-white/70 px-2.5 py-2 text-xs text-[#606a59]">Auto-play when focusing a memory<input type="checkbox" checked={autoplay} onChange={(event) => setAutoplay(event.target.checked)} className="accent-[#53664e]" /></label>
+                    <label className="flex items-center justify-between rounded-lg bg-raised/70 px-2.5 py-2 text-xs text-fg-soft">Auto-play when focusing a memory<input type="checkbox" checked={autoplay} onChange={(event) => setAutoplay(event.target.checked)} className="accent-brand-fg" /></label>
                   </div>
                 )}
               </div>
@@ -1018,7 +1040,7 @@ export function MapWorkspace() {
       <AnimatePresence>
         {lightbox && selectedPin?.image_url && (
           <motion.div key="lightbox" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: .18 }} onClick={() => setLightbox(false)} role="dialog" aria-modal="true" aria-label={`Photo for ${selectedPin.title}`} className="fixed inset-0 z-50 grid cursor-zoom-out place-items-center bg-black/80 p-4 md:p-10">
-            <button type="button" aria-label="Close photo" onClick={() => setLightbox(false)} className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white/90 text-[#56624e]"><X size={18} /></button>
+            <button type="button" aria-label="Close photo" onClick={() => setLightbox(false)} className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-raised/90 text-fg-soft"><X size={18} /></button>
             <motion.img initial={{ scale: .92 }} animate={{ scale: 1 }} exit={{ scale: .95 }} src={selectedPin.image_url} alt={`Photo for ${selectedPin.title}`} className="max-h-full max-w-full rounded-2xl object-contain shadow-2xl" />
           </motion.div>
         )}
@@ -1026,49 +1048,49 @@ export function MapWorkspace() {
 
       <AnimatePresence>
         {selectedPin && (
-          <motion.aside key={selectedPin.id} initial={{ opacity: 0, y: 14, x: 12 }} animate={{ opacity: 1, y: 0, x: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: .24 }} className="fixed inset-x-0 bottom-0 z-20 max-h-[78dvh] overflow-y-auto rounded-t-[28px] bg-[#fbfbf8] shadow-[0_-16px_52px_rgba(28,36,30,.18)] md:inset-y-5 md:left-auto md:right-5 md:max-h-none md:w-[370px] md:rounded-[26px] md:shadow-card">
+          <motion.aside key={selectedPin.id} initial={{ opacity: 0, y: 14, x: 12 }} animate={{ opacity: 1, y: 0, x: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: .24 }} className="fixed inset-x-0 bottom-0 z-20 max-h-[55dvh] overflow-y-auto rounded-t-[28px] bg-surface shadow-[0_-16px_52px_rgba(28,36,30,.18)] md:bottom-auto md:left-auto md:right-5 md:top-[84px] md:max-h-[calc(100dvh-104px)] md:w-[370px] md:rounded-[26px] md:shadow-card">
             <div className="relative">
               <div className="absolute right-3 top-3 z-10 flex gap-1.5">
-                {isOwnPin && <><button aria-label="Edit memory" onClick={() => beginEdit(selectedPin)} className="grid h-9 w-9 place-items-center rounded-full bg-white/90 text-[#56624e] shadow-sm hover:bg-white"><Pencil size={16} /></button>
-                <button aria-label="Delete memory" onClick={() => { if (confirm("Delete this memory?")) deleteMutation.mutate(selectedPin.id); }} className="grid h-9 w-9 place-items-center rounded-full bg-white/90 text-[#9f5748] shadow-sm hover:bg-white"><Trash2 size={16} /></button></>}
-                <button aria-label="Close memory details" onClick={() => setSelectedPinId(null)} className="grid h-9 w-9 place-items-center rounded-full bg-white/90 text-[#56624e] shadow-sm hover:bg-white"><X size={17} /></button>
+                {isOwnPin && <><button aria-label="Edit memory" onClick={() => beginEdit(selectedPin)} className="grid h-9 w-9 place-items-center rounded-full bg-raised/90 text-fg-soft shadow-sm hover:bg-raised"><Pencil size={16} /></button>
+                <button aria-label="Delete memory" onClick={() => { if (confirm("Delete this memory?")) deleteMutation.mutate(selectedPin.id); }} className="grid h-9 w-9 place-items-center rounded-full bg-raised/90 text-danger shadow-sm hover:bg-raised"><Trash2 size={16} /></button></>}
+                <button aria-label="Close memory details" onClick={() => setSelectedPinId(null)} className="grid h-9 w-9 place-items-center rounded-full bg-raised/90 text-fg-soft shadow-sm hover:bg-raised"><X size={17} /></button>
               </div>
-              <div className="bg-[#e7e9e1]">
+              <div className="bg-sunken">
                 {selectedPin.image_url
-                  ? <button type="button" aria-label="Enlarge photo" onClick={() => setLightbox(true)} className="block w-full cursor-zoom-in"><img src={selectedPin.image_url} alt={`Photo for ${selectedPin.title}`} className="block h-auto max-h-[70dvh] w-full object-cover" /></button>
-                  : <div className="grid h-48 place-items-center bg-gradient-to-br from-[#e5e9df] to-[#f6ede2] text-[#8a967e] md:h-56"><MapPin size={36} /></div>}
+                  ? <button type="button" aria-label="Enlarge photo" onClick={() => setLightbox(true)} className="block w-full cursor-zoom-in"><img src={selectedPin.image_url} alt={`Photo for ${selectedPin.title}`} className="block h-auto max-h-[28dvh] w-full object-cover md:max-h-[50dvh]" /></button>
+                  : <div className="grid h-48 place-items-center bg-gradient-to-br from-sunken to-sunken-warm text-fg-muted md:h-56"><MapPin size={36} /></div>}
               </div>
             </div>
             <div className="px-5 pb-7 pt-5 md:px-6">
-              <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.19em] text-[#8a9382]"><span className="h-2 w-2 rounded-full" style={{ background: selectedPin.color }} />{isOwnPin ? collections.find((c) => c.id === selectedPin.collection_id)?.name ?? "A saved moment" : "Public memory"}{isOwnPin && selectedPin.is_public && <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-[#eef0e9] px-2 py-0.5 tracking-normal text-[#687d61]"><Globe size={10} />Public</span>}</div>
-              <h2 className="mt-2 font-serif text-[26px] leading-tight text-[#2a3029]">{selectedPin.title}</h2>
-              {selectedPin.place_name && <p className="mt-1.5 text-xs text-[#92978f]">{selectedPin.place_name}</p>}
-              {selectedPin.description && <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-[#656d62]">{selectedPin.description}</p>}
-              <div className="mt-3 text-[11px] text-[#a2a69e]">{selectedPin.lat.toFixed(5)}°, {selectedPin.lng.toFixed(5)}°</div>
+              <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[.19em] text-fg-muted"><span className="h-2 w-2 rounded-full" style={{ background: selectedPin.color }} />{isOwnPin ? collections.find((c) => c.id === selectedPin.collection_id)?.name ?? "A saved moment" : "Public memory"}{isOwnPin && selectedPin.is_public && <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-sunken px-2 py-0.5 tracking-normal text-brand-fg"><Globe size={10} />Public</span>}</div>
+              <h2 className="mt-2 font-serif text-[26px] leading-tight text-fg">{selectedPin.title}</h2>
+              {selectedPin.place_name && <p className="mt-1.5 text-xs text-fg-muted">{selectedPin.place_name}</p>}
+              {selectedPin.description && <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-fg-soft">{selectedPin.description}</p>}
+              <div className="mt-3 text-[11px] text-fg-faint">{selectedPin.lat.toFixed(5)}°, {selectedPin.lng.toFixed(5)}°</div>
 
               {selectedPin.audio_url && mediaKind(selectedPin.audio_url) !== "none" && (
-                <div className="mt-5 overflow-hidden rounded-2xl bg-[#eef0e9]">
+                <div className="mt-5 overflow-hidden rounded-2xl bg-sunken">
                   {getEmbed(selectedPin.audio_url, autoplay) ? (
                     <iframe title="Attached music" src={getEmbed(selectedPin.audio_url, autoplay)!} allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy" className="h-[152px] w-full border-0" />
                   ) : (
                     <div className="p-4">
                       <div className="flex items-center gap-3">
-                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-[#687d61]"><Disc3 size={19} className={isPlaying ? "animate-spin" : ""} /></span>
-                        <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-[#475342]">A song for this place</p><p className="text-[11px] text-[#8b9384]">Soundtrack</p></div>
-                        <button aria-label={isPlaying ? "Pause music" : "Play music"} onClick={playPause} className="grid h-10 w-10 place-items-center rounded-full bg-[#53664e] text-white hover:bg-[#42533e]">{isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button>
+                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-raised text-brand-fg"><Disc3 size={19} className={isPlaying ? "animate-spin" : ""} /></span>
+                        <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-fg-soft">A song for this place</p><p className="text-[11px] text-fg-muted">Soundtrack</p></div>
+                        <button aria-label={isPlaying ? "Pause music" : "Play music"} onClick={playPause} className="grid h-10 w-10 place-items-center rounded-full bg-brand text-white hover:bg-brand-hover">{isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button>
                       </div>
-                      <div className="mt-4 flex items-center gap-2 text-[10px] text-[#899183]"><span>{formatTime(playhead)}</span><input aria-label="Seek music" type="range" min={0} max={Math.max(duration, 1)} value={playhead} onChange={(event) => { const value = Number(event.target.value); setPlayhead(value); playerRef.current?.seek(value); }} className="h-1 flex-1 accent-[#687d61]" /><span>{formatTime(duration)}</span></div>
+                      <div className="mt-4 flex items-center gap-2 text-[10px] text-fg-muted"><span>{formatTime(playhead)}</span><input aria-label="Seek music" type="range" min={0} max={Math.max(duration, 1)} value={playhead} onChange={(event) => { const value = Number(event.target.value); setPlayhead(value); playerRef.current?.seek(value); }} className="h-1 flex-1 accent-brand-fg" /><span>{formatTime(duration)}</span></div>
                       <div className="mt-3 flex items-center gap-2">
-                        <button aria-label={muted ? "Unmute" : "Mute"} onClick={() => setMuted(!muted)} className="text-[#6f7969]">{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
-                        <input aria-label="Volume" type="range" min={0} max={1} step={.01} value={muted ? 0 : volume} onChange={(event) => { setVolume(Number(event.target.value)); setMuted(false); }} className="h-1 w-24 accent-[#687d61]" />
-                        <span className="ml-auto flex items-center gap-1 text-[10px] text-[#8b9384]"><Headphones size={13} />{autoplay ? "Auto-play on focus" : "Tap play to listen"}</span>
+                        <button aria-label={muted ? "Unmute" : "Mute"} onClick={() => setMuted(!muted)} className="text-fg-soft">{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
+                        <input aria-label="Volume" type="range" min={0} max={1} step={.01} value={muted ? 0 : volume} onChange={(event) => { setVolume(Number(event.target.value)); setMuted(false); }} className="h-1 w-24 accent-brand-fg" />
+                        <span className="ml-auto flex items-center gap-1 text-[10px] text-fg-muted"><Headphones size={13} />{autoplay ? "Auto-play on focus" : "Tap play to listen"}</span>
                       </div>
-                      {needsSound && <button onClick={() => void enableSound()} className="mt-3 w-full rounded-xl bg-[#53664e] px-3 py-2 text-xs font-semibold text-white">Enable sound</button>}
+                      {needsSound && <button onClick={() => void enableSound()} className="mt-3 w-full rounded-xl bg-brand px-3 py-2 text-xs font-semibold text-white">Enable sound</button>}
                     </div>
                   )}
                 </div>
               )}
-              {!selectedPin.audio_url && isOwnPin && <div className="mt-5 flex items-center gap-3 rounded-2xl border border-dashed border-[#dfe3d9] px-4 py-3 text-xs text-[#92998d]"><AudioLines size={18} />No song attached yet<button onClick={() => beginEdit(selectedPin)} className="ml-auto text-[#687d61] underline">Add one</button></div>}
+              {!selectedPin.audio_url && isOwnPin && <div className="mt-5 flex items-center gap-3 rounded-2xl border border-dashed border-line px-4 py-3 text-xs text-fg-muted"><AudioLines size={18} />No song attached yet<button onClick={() => beginEdit(selectedPin)} className="ml-auto text-brand-fg underline">Add one</button></div>}
               {selectedPin.album && selectedPin.album.length > 0 && <AlbumView key={selectedPin.id} album={selectedPin.album} pinTitle={selectedPin.title} onTrackPlay={() => { playerRef.current?.pause(); setIsPlaying(false); }} />}
             </div>
           </motion.aside>
@@ -1077,37 +1099,37 @@ export function MapWorkspace() {
 
       <AnimatePresence>
         {editor && (
-          <motion.div className="fixed inset-0 z-50 flex items-end justify-center bg-[#20251f]/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.form onSubmit={submitEditor} initial={{ y: 32, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }} className="flex max-h-[94dvh] w-full max-w-[510px] flex-col overflow-hidden rounded-t-[28px] bg-[#fbfbf8] shadow-card sm:rounded-[28px] md:max-w-[880px]">
+          <motion.div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <motion.form onSubmit={submitEditor} initial={{ y: 32, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }} className="flex max-h-[94dvh] w-full max-w-[510px] flex-col overflow-hidden rounded-t-[28px] bg-surface shadow-card sm:rounded-[28px] md:max-w-[880px]">
               <div className="flex items-start justify-between gap-4 px-5 pt-5 sm:px-7 sm:pt-6">
-                <div><p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#87917f]">{editor.id ? "Edit a memory" : "Pin a moment"}</p><h2 className="mt-1 font-serif text-2xl">{editor.id ? "Update this place" : "What should you remember?"}</h2><p className="mt-1 text-xs text-[#9a9e96]">{editor.draft.lat.toFixed(4)}, {editor.draft.lng.toFixed(4)}</p></div>
-                <button type="button" aria-label="Close editor" onClick={() => { setEditor(null); setImagePreview(null); }} className="rounded-xl p-2 text-[#76806e] hover:bg-[#eef0e9]"><X size={20} /></button>
+                <div><p className="text-[10px] font-semibold uppercase tracking-[.18em] text-fg-muted">{editor.id ? "Edit a memory" : "Pin a moment"}</p><h2 className="mt-1 font-serif text-2xl">{editor.id ? "Update this place" : "What should you remember?"}</h2><p className="mt-1 text-xs text-fg-muted">{editor.draft.lat.toFixed(4)}, {editor.draft.lng.toFixed(4)}</p></div>
+                <button type="button" aria-label="Close editor" onClick={() => { setEditor(null); setImagePreview(null); }} className="rounded-xl p-2 text-fg-muted hover:bg-sunken"><X size={20} /></button>
               </div>
               <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-5 pb-4 sm:px-7 md:grid md:grid-cols-2 md:items-start md:gap-x-8">
               <div className="mt-4">
-              <label className="mt-0 block text-xs font-semibold text-[#697263]">Title *
-                <input autoFocus required maxLength={80} value={editor.draft.title} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, title: event.target.value } })} placeholder="A moment worth keeping" className="mt-1.5 w-full rounded-xl border border-[#e2e5dd] bg-white px-3.5 py-3 text-sm text-ink outline-none focus:border-[#839174]" />
+              <label className="mt-0 block text-xs font-semibold text-fg-soft">Title *
+                <input autoFocus required maxLength={80} value={editor.draft.title} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, title: event.target.value } })} placeholder="A moment worth keeping" className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-sm text-fg outline-none focus:border-brand-fg" />
               </label>
-              <label className="mt-3 block text-xs font-semibold text-[#697263]">Place name <span className="font-normal text-[#a4a89f]">· optional</span>
-                <input maxLength={160} value={editor.draft.place_name ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, place_name: event.target.value || null } })} placeholder="Neighborhood, city" className="mt-1.5 w-full rounded-xl border border-[#e2e5dd] bg-white px-3.5 py-3 text-sm text-ink outline-none focus:border-[#839174]" />
+              <label className="mt-3 block text-xs font-semibold text-fg-soft">Place name <span className="font-normal text-fg-faint">· optional</span>
+                <input maxLength={160} value={editor.draft.place_name ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, place_name: event.target.value || null } })} placeholder="Neighborhood, city" className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-sm text-fg outline-none focus:border-brand-fg" />
               </label>
-              <label className="mt-3 block text-xs font-semibold text-[#697263]">A little note
-                <textarea rows={2} maxLength={500} value={editor.draft.description} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, description: event.target.value } })} placeholder="What happened here?" className="mt-1.5 w-full resize-none rounded-xl border border-[#e2e5dd] bg-white px-3.5 py-3 text-sm text-ink outline-none focus:border-[#839174]" />
+              <label className="mt-3 block text-xs font-semibold text-fg-soft">A little note
+                <textarea rows={2} maxLength={500} value={editor.draft.description} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, description: event.target.value } })} placeholder="What happened here?" className="mt-1.5 w-full resize-none rounded-xl border border-line bg-raised px-3.5 py-3 text-sm text-fg outline-none focus:border-brand-fg" />
               </label>
               <div className="mt-4 flex items-center gap-2">
-                <span className="mr-1 text-xs font-semibold text-[#697263]">Pin color</span>
+                <span className="mr-1 text-xs font-semibold text-fg-soft">Pin color</span>
                 {palette.map((color) => <button key={color} type="button" aria-label={`Choose ${color}`} onClick={() => setEditor({ ...editor, draft: { ...editor.draft, color } })} className="grid h-7 w-7 place-items-center rounded-full border-2" style={{ borderColor: editor.draft.color === color ? color : "transparent" }}><span className="h-5 w-5 rounded-full" style={{ background: color }}>{editor.draft.color === color && <Check size={13} className="m-auto text-white" />}</span></button>)}
                 <input type="color" aria-label="Custom pin color" value={editor.draft.color} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, color: event.target.value } })} className="ml-auto h-8 w-9 cursor-pointer rounded-md border-0 bg-transparent p-0" />
               </div>
               {cloudEnabled && (
-                <label className="mt-4 flex cursor-pointer items-center gap-3 rounded-xl border border-[#e2e5dd] bg-white px-3.5 py-3">
-                  <Globe size={17} className="shrink-0 text-[#687d61]" />
-                  <span className="min-w-0 flex-1 text-xs font-semibold text-[#697263]">Public pin<span className="mt-0.5 block text-[11px] font-normal text-[#9a9e96]">{editor.draft.is_public ? "Anyone signed in can see this pin, its photos and songs." : "Only you can see this pin."}</span></span>
-                  <input type="checkbox" role="switch" checked={editor.draft.is_public} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, is_public: event.target.checked } })} className="h-5 w-9 shrink-0 cursor-pointer accent-[#53664e]" />
+                <label className="mt-4 flex cursor-pointer items-center gap-3 rounded-xl border border-line bg-raised px-3.5 py-3">
+                  <Globe size={17} className="shrink-0 text-brand-fg" />
+                  <span className="min-w-0 flex-1 text-xs font-semibold text-fg-soft">Public pin<span className="mt-0.5 block text-[11px] font-normal text-fg-muted">{editor.draft.is_public ? "Anyone signed in can see this pin, its photos and songs." : "Only you can see this pin."}</span></span>
+                  <input type="checkbox" role="switch" checked={editor.draft.is_public} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, is_public: event.target.checked } })} className="h-5 w-9 shrink-0 cursor-pointer accent-brand-fg" />
                 </label>
               )}
-              <label className="mt-4 block text-xs font-semibold text-[#697263]">Collection
-                <select value={editor.draft.collection_id ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, collection_id: event.target.value || null } })} className="mt-1.5 w-full rounded-xl border border-[#e2e5dd] bg-white px-3.5 py-3 text-sm outline-none">
+              <label className="mt-4 block text-xs font-semibold text-fg-soft">Collection
+                <select value={editor.draft.collection_id ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, collection_id: event.target.value || null } })} className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-sm outline-none">
                   <option value="">Unsorted</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
                 </select>
               </label>
@@ -1116,34 +1138,34 @@ export function MapWorkspace() {
               <div className="mt-4 md:mt-4">
               <div className="grid grid-cols-2 gap-3">
                 <div className="min-w-0">
-                  <span className="text-xs font-semibold text-[#697263]">Title photo</span>
-                  <button type="button" disabled={uploading === "image"} onClick={() => fileImageRef.current?.click()} className="relative mt-1.5 flex h-24 w-full items-center justify-center gap-2 overflow-hidden rounded-xl border border-dashed border-[#dce1d7] bg-white text-xs text-[#75806f] hover:bg-[#f5f6f1] disabled:opacity-60">
+                  <span className="text-xs font-semibold text-fg-soft">Title photo</span>
+                  <button type="button" disabled={uploading === "image"} onClick={() => fileImageRef.current?.click()} className="relative mt-1.5 flex h-24 w-full items-center justify-center gap-2 overflow-hidden rounded-xl border border-dashed border-line bg-raised text-xs text-fg-muted hover:bg-hover disabled:opacity-60">
                     {imagePreview ? <Image src={imagePreview} alt="Selected photo preview" fill sizes="220px" unoptimized className="object-cover" /> : <><ImagePlus size={18} />{uploading === "image" ? "Uploading…" : "Upload photo"}</>}
                   </button>
                   <input ref={fileImageRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" onChange={(event) => handleFile("image", event)} />
-                  <input aria-label="Image URL" type="url" placeholder="Or paste image URL" value={editor.draft.image_external_url ?? ""} onChange={(event) => { const value = event.target.value || null; setEditor({ ...editor, draft: { ...editor.draft, image_external_url: value, image_path: null } }); setImagePreview(value); }} className="mt-2 w-full rounded-lg border border-[#e2e5dd] bg-white px-2.5 py-2 text-[11px] outline-none" />
+                  <input aria-label="Image URL" type="url" placeholder="Or paste image URL" value={editor.draft.image_external_url ?? ""} onChange={(event) => { const value = event.target.value || null; setEditor({ ...editor, draft: { ...editor.draft, image_external_url: value, image_path: null } }); setImagePreview(value); }} className="mt-2 w-full rounded-lg border border-line bg-raised px-2.5 py-2 text-[11px] outline-none" />
                 </div>
                 <div className="min-w-0">
-                  <span className="text-xs font-semibold text-[#697263]">Music</span>
-                  <button type="button" disabled={uploading === "audio"} onClick={() => fileAudioRef.current?.click()} className="mt-1.5 flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#dce1d7] bg-white text-xs text-[#75806f] hover:bg-[#f5f6f1] disabled:opacity-60">
+                  <span className="text-xs font-semibold text-fg-soft">Music</span>
+                  <button type="button" disabled={uploading === "audio"} onClick={() => fileAudioRef.current?.click()} className="mt-1.5 flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-line bg-raised text-xs text-fg-muted hover:bg-hover disabled:opacity-60">
                     <Music2 size={18} />{uploading === "audio" ? "Uploading…" : editor.draft.audio_path ? "Track attached" : "Upload MP3 / WAV"}
                   </button>
                   <input ref={fileAudioRef} type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/aac,audio/flac" className="sr-only" onChange={(event) => handleFile("audio", event)} />
-                  <input aria-label="Audio URL" type="url" placeholder="Audio, YouTube or Spotify URL" value={editor.draft.audio_url ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, audio_url: event.target.value || null, audio_path: null } })} className="mt-2 w-full rounded-lg border border-[#e2e5dd] bg-white px-2.5 py-2 text-[11px] outline-none" />
+                  <input aria-label="Audio URL" type="url" placeholder="Audio, YouTube or Spotify URL" value={editor.draft.audio_url ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, audio_url: event.target.value || null, audio_path: null } })} className="mt-2 w-full rounded-lg border border-line bg-raised px-2.5 py-2 text-[11px] outline-none" />
                 </div>
               </div>
               <div className="mt-5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#697263]">Album <span className="font-normal text-[#a4a89f]">· optional</span></span>
-                  <span className="text-[10px] text-[#a4a89f]">{(editor.draft.album ?? []).length}/{maxAlbumItems}</span>
+                  <span className="text-xs font-semibold text-fg-soft">Album <span className="font-normal text-fg-faint">· optional</span></span>
+                  <span className="text-[10px] text-fg-faint">{(editor.draft.album ?? []).length}/{maxAlbumItems}</span>
                 </div>
                 <div className="no-scrollbar mt-1.5 flex gap-2 overflow-x-auto pb-1">
-                  <button type="button" disabled={uploading === "album-image"} onClick={() => albumImageRef.current?.click()} aria-label="Add photos" className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-[#dce1d7] bg-white text-[#75806f] hover:bg-[#f5f6f1] disabled:opacity-60">{uploading === "album-image" ? <span className="text-[10px]">…</span> : <ImagePlus size={18} />}</button>
+                  <button type="button" disabled={uploading === "album-image"} onClick={() => albumImageRef.current?.click()} aria-label="Add photos" className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-line bg-raised text-fg-muted hover:bg-hover disabled:opacity-60">{uploading === "album-image" ? <span className="text-[10px]">…</span> : <ImagePlus size={18} />}</button>
                   {(editor.draft.album ?? []).filter((item) => item.kind === "image").map((item) => (
-                    <div key={item.id} className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-[#e7e9e1]">
+                    <div key={item.id} className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-sunken">
                       {item.url && <img src={item.url} alt={item.title || "Album photo"} className="h-full w-full object-cover" />}
-                      <button type="button" aria-label="Remove photo" onClick={() => updateAlbumItem(item.id, null)} className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-white/90 text-[#9f5748]"><X size={11} /></button>
-                      <button type="button" aria-label="Use as title photo" title="Use as title photo" onClick={() => setAsTitlePhoto(item)} className="absolute bottom-0.5 left-0.5 grid h-5 w-5 place-items-center rounded-full bg-white/90 text-[#b58a2a]"><Star size={11} /></button>
+                      <button type="button" aria-label="Remove photo" onClick={() => updateAlbumItem(item.id, null)} className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-raised/90 text-danger"><X size={11} /></button>
+                      <button type="button" aria-label="Use as title photo" title="Use as title photo" onClick={() => setAsTitlePhoto(item)} className="absolute bottom-0.5 left-0.5 grid h-5 w-5 place-items-center rounded-full bg-raised/90 text-warn"><Star size={11} /></button>
                     </div>
                   ))}
                 </div>
@@ -1151,30 +1173,30 @@ export function MapWorkspace() {
                 {(editor.draft.album ?? []).some((item) => item.kind === "audio") && (
                   <ul className="mt-2 space-y-1">
                     {(editor.draft.album ?? []).filter((item) => item.kind === "audio").map((item) => (
-                      <li key={item.id} className="flex items-center gap-2 rounded-lg bg-[#eef0e9] px-2.5 py-1.5">
-                        <Music2 size={14} className="shrink-0 text-[#687d61]" />
+                      <li key={item.id} className="flex items-center gap-2 rounded-lg bg-sunken px-2.5 py-1.5">
+                        <Music2 size={14} className="shrink-0 text-brand-fg" />
                         <input aria-label="Song title" maxLength={80} value={item.title} placeholder={item.path ? "Uploaded song" : "Song title"} onChange={(event) => updateAlbumItem(item.id, { title: event.target.value })} className="min-w-0 flex-1 bg-transparent text-xs outline-none" />
-                        <button type="button" aria-label="Remove song" onClick={() => updateAlbumItem(item.id, null)} className="text-[#9f5748]"><X size={14} /></button>
+                        <button type="button" aria-label="Remove song" onClick={() => updateAlbumItem(item.id, null)} className="text-danger"><X size={14} /></button>
                       </li>
                     ))}
                   </ul>
                 )}
                 <div className="mt-2 flex gap-2">
-                  <button type="button" disabled={uploading === "album-audio"} onClick={() => albumAudioRef.current?.click()} aria-label="Upload a song file" title="Upload a song file" className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-[#dce1d7] bg-white text-[#75806f] hover:bg-[#f5f6f1] disabled:opacity-60">{uploading === "album-audio" ? <span className="text-[10px]">…</span> : <Music2 size={18} />}</button>
-                  <div className="flex h-16 min-w-0 flex-1 items-center gap-2 rounded-xl border border-[#e2e5dd] bg-white px-3">
+                  <button type="button" disabled={uploading === "album-audio"} onClick={() => albumAudioRef.current?.click()} aria-label="Upload a song file" title="Upload a song file" className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-line bg-raised text-fg-muted hover:bg-hover disabled:opacity-60">{uploading === "album-audio" ? <span className="text-[10px]">…</span> : <Music2 size={18} />}</button>
+                  <div className="flex h-16 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-raised px-3">
                     <input aria-label="Song link" type="url" value={songLink} onChange={(event) => setSongLink(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addAlbumSongLink(); } }} placeholder="Or paste an audio, YouTube or Spotify link" className="min-w-0 flex-1 bg-transparent text-[11px] outline-none" />
-                    <button type="button" onClick={addAlbumSongLink} aria-label="Add song link" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#53664e] text-white hover:bg-[#42533e]"><Plus size={15} /></button>
+                    <button type="button" onClick={addAlbumSongLink} aria-label="Add song link" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand text-white hover:bg-brand-hover"><Plus size={15} /></button>
                   </div>
                 </div>
                 <input ref={albumAudioRef} type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/aac,audio/flac" className="sr-only" onChange={(event) => handleAlbumFiles("audio", event)} />
               </div>
-              {!cloudEnabled && <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-4 text-[#999f94]"><CircleHelp size={14} className="mt-0.5 shrink-0" />Demo uploads are saved in this browser; cloud audio uploads are available after connecting Supabase.</p>}
-              {editor.draft.audio_path && <button type="button" onClick={() => setEditor({ ...editor, draft: { ...editor.draft, audio_path: null, audio_url: null } })} className="mt-2 text-xs text-[#9d6457] underline">Remove uploaded audio</button>}
+              {!cloudEnabled && <p className="mt-3 flex items-start gap-1.5 text-[11px] leading-4 text-fg-muted"><CircleHelp size={14} className="mt-0.5 shrink-0" />Demo uploads are saved in this browser; cloud audio uploads are available after connecting Supabase.</p>}
+              {editor.draft.audio_path && <button type="button" onClick={() => setEditor({ ...editor, draft: { ...editor.draft, audio_path: null, audio_url: null } })} className="mt-2 text-xs text-danger underline">Remove uploaded audio</button>}
               </div>
               </div>
-              <div className="flex gap-2 border-t border-[#eceee8] px-5 py-3.5 sm:px-7">
-                <button type="button" onClick={() => { setEditor(null); setImagePreview(null); }} className="flex-1 rounded-xl border border-[#e2e5dd] bg-white py-3 text-sm font-medium text-[#6e766a]">Cancel</button>
-                <button disabled={saveMutation.isPending || uploading !== null} className="flex flex-[1.4] items-center justify-center gap-2 rounded-xl bg-[#53664e] py-3 text-sm font-semibold text-white transition hover:bg-[#42533e] disabled:opacity-60">{saveMutation.isPending ? "Saving…" : <><Check size={16} />{editor.id ? "Save changes" : "Save memory"}</>}</button>
+              <div className="flex gap-2 border-t border-line px-5 py-3.5 sm:px-7">
+                <button type="button" onClick={() => { setEditor(null); setImagePreview(null); }} className="flex-1 rounded-xl border border-line bg-raised py-3 text-sm font-medium text-fg-soft">Cancel</button>
+                <button disabled={saveMutation.isPending || uploading !== null} className="flex flex-[1.4] items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white transition hover:bg-brand-hover disabled:opacity-60">{saveMutation.isPending ? "Saving…" : <><Check size={16} />{editor.id ? "Save changes" : "Save memory"}</>}</button>
               </div>
             </motion.form>
           </motion.div>
@@ -1182,9 +1204,9 @@ export function MapWorkspace() {
       </AnimatePresence>
 
       {needsSound && selectedPin && !selectedPin.audio_url?.includes("youtube") && !selectedPin.audio_url?.includes("spotify") && !editor && (
-        <button onClick={() => void enableSound()} className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-[#252c24] px-5 py-3 text-sm font-semibold text-white shadow-card md:bottom-10">Tap to enable music</button>
+        <button onClick={() => void enableSound()} className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-inverse px-5 py-3 text-sm font-semibold text-inverse-fg shadow-card md:bottom-10">Tap to enable music</button>
       )}
-      {toast && <div role={toastError ? "alert" : "status"} className={`fixed bottom-20 left-1/2 z-[60] -translate-x-1/2 rounded-xl px-4 py-3 text-sm text-white shadow-card md:bottom-6 ${toastError ? "bg-[#a44c3e]" : "bg-[#303a2e]"}`}>{toast}</div>}
+      {toast && <div role={toastError ? "alert" : "status"} className={`fixed bottom-20 left-1/2 z-[60] -translate-x-1/2 rounded-xl px-4 py-3 text-sm shadow-card md:bottom-6 ${toastError ? "bg-danger-solid text-white" : "bg-inverse text-inverse-fg"}`}>{toast}</div>}
       {publicLink && <div className="sr-only" aria-live="polite">Public collection link: {publicLink}</div>}
     </main>
   );
