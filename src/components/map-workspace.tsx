@@ -28,6 +28,28 @@ type Point = { lat: number; lng: number };
 type SearchResult = Point & { label: string; placeName: string };
 type Dataset = { pins: MemoryPin[]; publicPins?: MemoryPin[]; collections: Collection[] };
 type Draft = PinInput;
+type EditorState = { draft: Draft; id: string | null; initial: string };
+type ToastState = { message: string; error: boolean; action?: { label: string; run: () => void } };
+type FieldErrors = Partial<Record<"title" | "image_external_url" | "audio_url" | "form", string>>;
+type SaveVariables = { input: Draft; id: string | null; quiet?: boolean };
+
+const fieldMessages: Record<string, string> = {
+  title: "Give this memory a title.",
+  image_external_url: "That photo link doesn't look right. Use a full link that starts with https://.",
+  audio_url: "That song link doesn't look right. Use a full link that starts with https://.",
+  album: "One of the album links isn't a full web link. Remove it or paste it again."
+};
+
+function pinToInput(pin: MemoryPin, point: Point = pin): Draft {
+  // Same image rule as beginEdit: a pin with only image_url (like the demo pins) keeps it as an external link.
+  return {
+    ...pin,
+    lat: point.lat,
+    lng: point.lng,
+    image_external_url: pin.image_external_url ?? (pin.image_path ? null : pin.image_url),
+    audio_url: pin.audio_path ? null : pin.audio_url
+  };
+}
 
 const initialDraft = (point: Point, placeName: string | null = null): Draft => ({
   title: placeName?.split(",")[0] ?? "",
@@ -139,6 +161,7 @@ export function MapWorkspace() {
   const [search, setSearch] = useState("");
   const [suggestions, setSuggestions] = useState<SearchResult[]>([]);
   const [searchError, setSearchError] = useState("");
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [searching, setSearching] = useState(false);
   const [enterPending, setEnterPending] = useState(false);
   const [searchPoint, setSearchPoint] = useState<(Point & { nonce: number }) | null>(null);
@@ -148,9 +171,12 @@ export function MapWorkspace() {
   const [hiddenCollections, setHiddenCollections] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [editor, setEditor] = useState<{ draft: Draft; id: string | null } | null>(null);
-  const [toast, setToast] = useState("");
-  const [toastError, setToastError] = useState(false);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [uploading, setUploading] = useState<"image" | "audio" | "album-image" | "album-audio" | null>(null);
   const [songLink, setSongLink] = useState("");
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -188,7 +214,7 @@ export function MapWorkspace() {
 
   useEffect(() => setLightbox(false), [selectedPinId]);
 
-  // Escape peels back one layer at a time. The editor is excluded so a draft is never lost by accident.
+  // Escape peels back one layer at a time. The editor handles its own Escape (with a discard check).
   useEffect(() => {
     if (lightbox || editor) return;
     const onKey = (event: KeyboardEvent) => {
@@ -207,6 +233,25 @@ export function MapWorkspace() {
 
   const editorOpen = editor !== null;
   useFocusTrap(editorRef, editorOpen);
+
+  // Escape in the editor: first asks before discarding changes, and a second Escape keeps editing.
+  const editorDirty = editor ? JSON.stringify(editor.draft) !== editor.initial : false;
+  useEffect(() => {
+    if (!editorOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      if (confirmDiscard) setConfirmDiscard(false);
+      else if (editorDirty) setConfirmDiscard(true);
+      else {
+        setEditor(null);
+        setImagePreview(null);
+        setFieldErrors({});
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editorOpen, editorDirty, confirmDiscard]);
   useFocusTrap(lightboxRef, lightbox && Boolean(selectedPin?.image_url));
 
   // Move focus into the details panel when a memory opens, so keyboard and screen reader users land on it.
@@ -222,11 +267,21 @@ export function MapWorkspace() {
   const effectiveDark = mapTheme === "dark" || (mapTheme === "system" && systemDark);
 
   // Drive the whole UI's color tokens (globals.css light-dark()) from the same theme as the map.
+  // The inline script in layout.tsx sets the same value before first paint. Read the OS setting live
+  // here (not from systemDark state, which starts false) so this never briefly writes the wrong theme.
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = effectiveDark ? "dark" : "light";
-    return () => { delete root.dataset.theme; };
-  }, [effectiveDark]);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      root.dataset.theme = mapTheme === "dark" || (mapTheme === "system" && media.matches) ? "dark" : "light";
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => {
+      media.removeEventListener("change", apply);
+      delete root.dataset.theme;
+    };
+  }, [mapTheme]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -236,10 +291,14 @@ export function MapWorkspace() {
     return () => media.removeEventListener("change", update);
   }, []);
 
-  const showToast = useCallback((message: string, error = false) => {
-    setToast(message);
-    setToastError(error);
-    window.setTimeout(() => setToast(""), 3600);
+  const showToast = useCallback((message: string, error = false, action?: ToastState["action"]) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ message, error, action });
+    toastTimer.current = setTimeout(() => setToast(null), action ? 7000 : 3600);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
   }, []);
 
   useEffect(() => {
@@ -291,13 +350,15 @@ export function MapWorkspace() {
         const response = await fetch(`/api/search?q=${encodeURIComponent(search.trim())}`, {
           signal: controller.signal
         });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error ?? "Place search is unavailable.");
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 429) throw new Error("That's a lot of searches in a short time. Wait a few seconds, then try again.");
+        if (!response.ok) throw new Error("Place search isn't responding right now.");
         setSuggestions(data.results ?? []);
         setSearching(false);
       } catch (error) {
         if (controller.signal.aborted) return;
-        setSearchError(error instanceof Error ? error.message : "Place search is unavailable.");
+        console.error("Place search failed", error);
+        setSearchError(error instanceof Error && error.message !== "Failed to fetch" ? error.message : "Couldn't reach place search. Check your connection.");
         setSuggestions([]);
         setSearching(false);
       }
@@ -306,7 +367,7 @@ export function MapWorkspace() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [search]);
+  }, [search, searchAttempt]);
 
   // Enter pressed while results were still loading: pick the first result once they arrive.
   useEffect(() => {
@@ -351,11 +412,42 @@ export function MapWorkspace() {
     setPlacingPin(false);
     setSelectedPinId(null);
     setImagePreview(null);
-    setEditor({ draft: initialDraft(point, placeName), id: null });
+    const draft = initialDraft(point, placeName);
+    setConfirmDiscard(false);
+    setFieldErrors({});
+    setEditor({ draft, id: null, initial: JSON.stringify(draft) });
   }, [setSelectedPinId]);
 
+  function clearFieldError(field: keyof FieldErrors) {
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
+  function openEditor(draft: Draft, id: string | null) {
+    setConfirmDiscard(false);
+    setFieldErrors({});
+    setEditor({ draft, id, initial: JSON.stringify(draft) });
+  }
+
+  function closeEditor() {
+    setEditor(null);
+    setImagePreview(null);
+    setConfirmDiscard(false);
+    setFieldErrors({});
+  }
+
+  /** Close the editor, but ask first if the draft has changes that would be lost. */
+  function requestCloseEditor() {
+    if (editor && JSON.stringify(editor.draft) !== editor.initial) setConfirmDiscard(true);
+    else closeEditor();
+  }
+
   const saveMutation = useMutation({
-    mutationFn: async ({ input, id }: { input: Draft; id: string | null }) => {
+    mutationFn: async ({ input, id }: SaveVariables) => {
       if (!cloudEnabled) {
         const now = new Date().toISOString();
         const pin: MemoryPin = {
@@ -394,14 +486,16 @@ export function MapWorkspace() {
           ? current.pins.map((item) => item.id === pin.id ? pin : item)
           : [pin, ...current.pins]
       }));
-      setEditor(null);
-      setImagePreview(null);
       setSelectedPinId(pin.id);
+      if (variables.quiet) return;
+      closeEditor();
       showToast(variables.id ? "Memory updated" : "Memory saved");
     },
-    onError: (error, _variables, context) => {
+    onError: (error, variables, context) => {
       if (context?.previous) setDataset(context.previous);
-      showToast(error.message, true);
+      // Editor saves show the error next to the Save button; background saves (drag, undo) use a toast.
+      if (variables.quiet) showToast(error.message, true);
+      else setFieldErrors({ form: error.message });
     }
   });
 
@@ -413,6 +507,7 @@ export function MapWorkspace() {
     },
     onSuccess: ({ id }) => {
       setDataset((current) => ({ ...current, pins: current.pins.filter((pin) => pin.id !== id) }));
+      setConfirmDeleteId(null);
       setSelectedPinId(null);
       showToast("Memory deleted");
     },
@@ -679,9 +774,7 @@ export function MapWorkspace() {
 
   function beginEdit(pin: MemoryPin) {
     setImagePreview(pin.image_url);
-    setEditor({
-      id: pin.id,
-      draft: {
+    openEditor({
         title: pin.title,
         description: pin.description,
         place_name: pin.place_name,
@@ -695,8 +788,7 @@ export function MapWorkspace() {
         audio_url: pin.audio_path ? null : pin.audio_url,
         album: pin.album ?? [],
         is_public: pin.is_public ?? false
-      }
-    });
+    }, pin.id);
   }
 
   function submitEditor(event: FormEvent<HTMLFormElement>) {
@@ -710,9 +802,18 @@ export function MapWorkspace() {
       image_external_url: localPhoto ? null : editor.draft.image_external_url
     });
     if (!parsed.success) {
-      showToast(parsed.error.issues[0]?.message ?? "Check the memory details.", true);
+      const errors: FieldErrors = {};
+      for (const issue of parsed.error.issues) {
+        const field = String(issue.path[0] ?? "");
+        if ((field === "title" || field === "image_external_url" || field === "audio_url") && !errors[field]) errors[field] = fieldMessages[field];
+        else if (!errors.form) errors.form = fieldMessages[field] ?? "Something in this memory needs a fix before it can be saved.";
+      }
+      setFieldErrors(errors);
+      const firstField = (["title", "image_external_url", "audio_url"] as const).find((field) => errors[field]);
+      if (firstField) editorRef.current?.querySelector<HTMLElement>(`[name="${firstField}"]`)?.focus();
       return;
     }
+    setFieldErrors({});
     saveMutation.mutate({
       input: { ...parsed.data, ...(localPhoto ? { image_external_url: localPhoto } : {}) },
       id: editor.id
@@ -720,9 +821,17 @@ export function MapWorkspace() {
   }
 
   function movePin(pin: MemoryPin, point: Point) {
-    saveMutation.mutate({
-      id: pin.id,
-      input: { ...pin, lat: point.lat, lng: point.lng, image_external_url: pin.image_external_url ?? null, audio_url: pin.audio_path ? null : pin.audio_url }
+    const from = { lat: pin.lat, lng: pin.lng };
+    saveMutation.mutate({ id: pin.id, input: pinToInput(pin, point), quiet: true }, {
+      onSuccess: ({ pin: moved }) => showToast(`Moved “${moved.title}”`, false, {
+        label: "Undo",
+        run: () => {
+          setToast(null);
+          saveMutation.mutate({ id: moved.id, input: pinToInput(moved, from), quiet: true }, {
+            onSuccess: () => showToast("Moved back")
+          });
+        }
+      })
     });
   }
 
@@ -920,7 +1029,7 @@ export function MapWorkspace() {
             </div>
             {search.trim().length >= 2 && (suggestions.length > 0 || searchError || searching) && (
               <div className="absolute left-0 right-0 top-[calc(100%+8px)] overflow-hidden rounded-2xl bg-raised p-1.5 shadow-card">
-                {searchError && <p className="px-3 py-2 text-sm text-danger" role="alert">{searchError}</p>}
+                {searchError && <div className="px-3 py-2" role="alert"><p className="text-sm text-danger">{searchError}</p><p className="mt-1 text-xs text-fg-muted">You can still drop a memory by hand with Add a memory.</p><button type="button" onClick={() => setSearchAttempt((value) => value + 1)} className="touch-target mt-2 text-sm font-semibold text-brand-fg underline">Try again</button></div>}
                 {searching && <p className="px-3 py-2 text-sm text-fg-muted" role="status">Searching…</p>}
                 {suggestions.map((result, index) => (
                   <button key={`${result.label}-${index}`} onClick={() => chooseSearchResult(result, true)} className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-hover">
@@ -1075,8 +1184,7 @@ export function MapWorkspace() {
           <motion.aside key={selectedPin.id} aria-labelledby="memory-detail-title" initial={{ opacity: 0, y: 14, x: 12 }} animate={{ opacity: 1, y: 0, x: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: .24 }} className="fixed inset-x-0 bottom-0 z-20 max-h-[55dvh] overflow-y-auto rounded-t-[28px] bg-surface shadow-[0_-16px_52px_rgba(28,36,30,.18)] md:bottom-auto md:left-auto md:right-5 md:top-[84px] md:max-h-[calc(100dvh-104px)] md:w-[370px] md:rounded-[26px] md:shadow-card">
             <div className="relative">
               <div className="absolute right-3 top-3 z-10 flex gap-1.5">
-                {isOwnPin && <><button aria-label="Edit memory" onClick={() => beginEdit(selectedPin)} className="grid h-11 w-11 place-items-center rounded-full bg-raised/90 text-fg-soft shadow-sm hover:bg-raised"><Pencil size={16} /></button>
-                <button aria-label="Delete memory" onClick={() => { if (confirm("Delete this memory?")) deleteMutation.mutate(selectedPin.id); }} className="grid h-11 w-11 place-items-center rounded-full bg-raised/90 text-danger shadow-sm hover:bg-raised"><Trash2 size={16} /></button></>}
+                {isOwnPin && <button aria-label="Edit memory" onClick={() => beginEdit(selectedPin)} className="grid h-11 w-11 place-items-center rounded-full bg-raised/90 text-fg-soft shadow-sm hover:bg-raised"><Pencil size={16} /></button>}
                 <button aria-label="Close memory details" onClick={() => setSelectedPinId(null)} className="grid h-11 w-11 place-items-center rounded-full bg-raised/90 text-fg-soft shadow-sm hover:bg-raised"><X size={17} /></button>
               </div>
               <div className="bg-sunken">
@@ -1116,6 +1224,22 @@ export function MapWorkspace() {
               )}
               {!selectedPin.audio_url && isOwnPin && <div className="mt-5 flex items-center gap-3 rounded-2xl border border-dashed border-line px-4 py-3 text-xs text-fg-muted"><AudioLines size={18} />No song attached yet<button onClick={() => beginEdit(selectedPin)} className="touch-target ml-auto text-brand-fg underline">Add one</button></div>}
               {selectedPin.album && selectedPin.album.length > 0 && <AlbumView key={selectedPin.id} album={selectedPin.album} pinTitle={selectedPin.title} onTrackPlay={() => { playerRef.current?.pause(); setIsPlaying(false); }} />}
+              {isOwnPin && (
+                <div className="mt-8 border-t border-line pt-4">
+                  {confirmDeleteId === selectedPin.id ? (
+                    <div role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-body" className="rounded-2xl bg-sunken p-4">
+                      <p id="delete-title" className="text-sm font-semibold text-fg">Delete “{selectedPin.title}”?</p>
+                      <p id="delete-body" className="mt-1 text-xs leading-5 text-fg-muted">Its note, photos and songs are removed too. This can&apos;t be undone.</p>
+                      <div className="mt-3 flex gap-2">
+                        <button type="button" autoFocus onClick={() => setConfirmDeleteId(null)} className="min-h-11 flex-1 rounded-xl border border-line bg-raised px-3 text-sm font-medium text-fg-soft">Keep it</button>
+                        <button type="button" disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate(selectedPin.id)} className="min-h-11 flex-1 rounded-xl bg-danger-solid px-3 text-sm font-semibold text-white disabled:opacity-60">{deleteMutation.isPending ? "Deleting…" : "Delete memory"}</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => setConfirmDeleteId(selectedPin.id)} className="flex min-h-11 items-center gap-2 text-sm text-danger hover:underline"><Trash2 size={15} />Delete this memory</button>
+                  )}
+                </div>
+              )}
             </div>
           </motion.aside>
         )}
@@ -1127,13 +1251,14 @@ export function MapWorkspace() {
             <motion.form ref={editorRef} onSubmit={submitEditor} role="dialog" aria-modal="true" aria-labelledby="memory-editor-title" tabIndex={-1} initial={{ y: 32, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 20, opacity: 0 }} className="flex max-h-[94dvh] w-full max-w-[510px] flex-col overflow-hidden rounded-t-[28px] bg-surface shadow-card sm:rounded-[28px] md:max-w-[880px]">
               <div className="flex items-start justify-between gap-4 px-5 pt-5 sm:px-7 sm:pt-6">
                 <div><p className="text-xs font-semibold uppercase tracking-[.16em] text-fg-muted">{editor.id ? "Edit a memory" : "Pin a moment"}</p><h2 id="memory-editor-title" className="mt-1 font-serif text-2xl">{editor.id ? "Update this place" : "What should you remember?"}</h2><p className="mt-1 text-xs text-fg-muted">{editor.draft.lat.toFixed(4)}, {editor.draft.lng.toFixed(4)}</p></div>
-                <button type="button" aria-label="Close editor" onClick={() => { setEditor(null); setImagePreview(null); }} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-fg-muted hover:bg-sunken"><X size={20} /></button>
+                <button type="button" aria-label="Close editor" onClick={requestCloseEditor} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-fg-muted hover:bg-sunken"><X size={20} /></button>
               </div>
               <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-5 pb-4 sm:px-7 md:grid md:grid-cols-2 md:items-start md:gap-x-8">
               <div className="mt-4">
               <label className="mt-0 block text-xs font-semibold text-fg-soft">Title *
-                <input data-autofocus required maxLength={80} value={editor.draft.title} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, title: event.target.value } })} placeholder="A moment worth keeping" className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg" />
+                <input data-autofocus name="title" required maxLength={80} value={editor.draft.title} aria-invalid={Boolean(fieldErrors.title)} aria-describedby={fieldErrors.title ? "title-error" : undefined} onChange={(event) => { setEditor({ ...editor, draft: { ...editor.draft, title: event.target.value } }); clearFieldError("title"); }} placeholder="A moment worth keeping" className={`mt-1.5 w-full rounded-xl border bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg ${fieldErrors.title ? "border-danger" : "border-line"}`} />
               </label>
+              {fieldErrors.title && <p id="title-error" className="mt-1.5 text-xs font-medium text-danger">{fieldErrors.title}</p>}
               <label className="mt-3 block text-xs font-semibold text-fg-soft">Place name <span className="font-normal text-fg-muted">· optional</span>
                 <input maxLength={160} value={editor.draft.place_name ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, place_name: event.target.value || null } })} placeholder="Neighborhood, city" className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg" />
               </label>
@@ -1181,15 +1306,17 @@ export function MapWorkspace() {
                     {imagePreview ? <Image src={imagePreview} alt="Selected photo preview" fill sizes="220px" unoptimized className="object-cover" /> : <><ImagePlus size={18} />{uploading === "image" ? "Uploading…" : "Upload photo"}</>}
                   </button>
                   <input ref={fileImageRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" onChange={(event) => handleFile("image", event)} />
-                  <input aria-label="Image URL" type="url" placeholder="Or paste image URL" value={editor.draft.image_external_url ?? ""} onChange={(event) => { const value = event.target.value || null; setEditor({ ...editor, draft: { ...editor.draft, image_external_url: value, image_path: null } }); setImagePreview(value); }} className="mt-2 w-full rounded-lg border border-line bg-raised px-2.5 py-2 text-base outline-none" />
+                  <input aria-label="Image URL" name="image_external_url" type="url" placeholder="Or paste image URL" value={editor.draft.image_external_url ?? ""} aria-invalid={Boolean(fieldErrors.image_external_url)} aria-describedby={fieldErrors.image_external_url ? "image-url-error" : undefined} onChange={(event) => { const value = event.target.value || null; setEditor({ ...editor, draft: { ...editor.draft, image_external_url: value, image_path: null } }); setImagePreview(value); clearFieldError("image_external_url"); }} className={`mt-2 w-full rounded-lg border bg-raised px-2.5 py-2 text-base outline-none ${fieldErrors.image_external_url ? "border-danger" : "border-line"}`} />
+                  {fieldErrors.image_external_url && <p id="image-url-error" className="mt-1.5 text-xs font-medium text-danger">{fieldErrors.image_external_url}</p>}
                 </div>
                 <div className="min-w-0">
                   <span className="text-xs font-semibold text-fg-soft">Music</span>
-                  <button type="button" disabled={uploading === "audio"} onClick={() => fileAudioRef.current?.click()} className="mt-1.5 flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-line bg-raised text-xs text-fg-muted hover:bg-hover disabled:opacity-60">
-                    <Music2 size={18} />{uploading === "audio" ? "Uploading…" : editor.draft.audio_path ? "Track attached" : "Upload MP3 / WAV"}
+                  <button type="button" disabled={!cloudEnabled || uploading === "audio"} aria-describedby={cloudEnabled ? undefined : "demo-song-hint"} onClick={() => fileAudioRef.current?.click()} className="mt-1.5 flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-line bg-raised px-2 text-center text-xs text-fg-muted enabled:hover:bg-hover disabled:cursor-not-allowed disabled:bg-sunken">
+                    <Music2 size={18} />{!cloudEnabled ? "Paste a song link below" : uploading === "audio" ? "Uploading…" : editor.draft.audio_path ? "Track attached" : "Upload MP3 / WAV"}
                   </button>
                   <input ref={fileAudioRef} type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/aac,audio/flac" className="sr-only" onChange={(event) => handleFile("audio", event)} />
-                  <input aria-label="Audio URL" type="url" placeholder="Audio, YouTube or Spotify URL" value={editor.draft.audio_url ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, audio_url: event.target.value || null, audio_path: null } })} className="mt-2 w-full rounded-lg border border-line bg-raised px-2.5 py-2 text-base outline-none" />
+                  <input aria-label="Audio URL" name="audio_url" type="url" placeholder="Audio, YouTube or Spotify URL" value={editor.draft.audio_url ?? ""} aria-invalid={Boolean(fieldErrors.audio_url)} aria-describedby={fieldErrors.audio_url ? "audio-url-error" : undefined} onChange={(event) => { setEditor({ ...editor, draft: { ...editor.draft, audio_url: event.target.value || null, audio_path: null } }); clearFieldError("audio_url"); }} className={`mt-2 w-full rounded-lg border bg-raised px-2.5 py-2 text-base outline-none ${fieldErrors.audio_url ? "border-danger" : "border-line"}`} />
+                  {fieldErrors.audio_url && <p id="audio-url-error" className="mt-1.5 text-xs font-medium text-danger">{fieldErrors.audio_url}</p>}
                 </div>
               </div>
               <div className="mt-5">
@@ -1220,7 +1347,7 @@ export function MapWorkspace() {
                   </ul>
                 )}
                 <div className="mt-2 flex gap-2">
-                  <button type="button" disabled={uploading === "album-audio"} onClick={() => albumAudioRef.current?.click()} aria-label="Upload a song file" title="Upload a song file" className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-line bg-raised text-fg-muted hover:bg-hover disabled:opacity-60">{uploading === "album-audio" ? <span className="text-xs">…</span> : <Music2 size={18} />}</button>
+                  <button type="button" disabled={!cloudEnabled || uploading === "album-audio"} aria-describedby={cloudEnabled ? undefined : "demo-song-hint"} onClick={() => albumAudioRef.current?.click()} aria-label="Upload a song file" title={cloudEnabled ? "Upload a song file" : "Song uploads need an account. Paste a link instead."} className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-line bg-raised text-fg-muted enabled:hover:bg-hover disabled:cursor-not-allowed disabled:bg-sunken disabled:text-fg-faint">{uploading === "album-audio" ? <span className="text-xs">…</span> : <Music2 size={18} />}</button>
                   <div className="flex h-16 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-raised px-3">
                     <input aria-label="Song link" type="url" value={songLink} onChange={(event) => setSongLink(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addAlbumSongLink(); } }} placeholder="Or paste an audio, YouTube or Spotify link" className="min-w-0 flex-1 bg-transparent text-base outline-none" />
                     <button type="button" onClick={addAlbumSongLink} aria-label="Add song link" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-brand text-white hover:bg-brand-hover"><Plus size={15} /></button>
@@ -1228,13 +1355,29 @@ export function MapWorkspace() {
                 </div>
                 <input ref={albumAudioRef} type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/aac,audio/flac" className="sr-only" onChange={(event) => handleAlbumFiles("audio", event)} />
               </div>
-              {!cloudEnabled && <p className="mt-3 flex items-start gap-1.5 text-xs leading-5 text-fg-muted"><CircleHelp size={14} className="mt-0.5 shrink-0" />Demo uploads are saved in this browser; cloud audio uploads are available after connecting Supabase.</p>}
+              {!cloudEnabled && <p className="mt-3 flex items-start gap-1.5 text-xs leading-5 text-fg-muted"><CircleHelp size={14} className="mt-0.5 shrink-0" /><span id="demo-song-hint">In the demo, photos are saved in this browser. Uploading song files needs an account, so paste a song link instead.</span></p>}
               {editor.draft.audio_path && <button type="button" onClick={() => setEditor({ ...editor, draft: { ...editor.draft, audio_path: null, audio_url: null } })} className="touch-target mt-2 text-xs text-danger underline">Remove uploaded audio</button>}
               </div>
               </div>
-              <div className="flex gap-2 border-t border-line px-5 py-3.5 sm:px-7">
-                <button type="button" onClick={() => { setEditor(null); setImagePreview(null); }} className="flex-1 rounded-xl border border-line bg-raised py-3 text-sm font-medium text-fg-soft">Cancel</button>
-                <button disabled={saveMutation.isPending || uploading !== null} className="flex flex-[1.4] items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white transition hover:bg-brand-hover disabled:opacity-60">{saveMutation.isPending ? "Saving…" : <><Check size={16} />{editor.id ? "Save changes" : "Save memory"}</>}</button>
+              <div className="border-t border-line px-5 py-3.5 sm:px-7">
+                {fieldErrors.form && !confirmDiscard && <p role="alert" className="mb-3 text-sm font-medium text-danger">{fieldErrors.form}</p>}
+                {confirmDiscard ? (
+                  <div role="alertdialog" aria-labelledby="discard-title" aria-describedby="discard-body" className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <div className="min-w-0 flex-1">
+                      <p id="discard-title" className="text-sm font-semibold text-fg">{editor.id ? "Discard your changes?" : "Discard this memory?"}</p>
+                      <p id="discard-body" className="text-xs text-fg-muted">{editor.id ? "The memory stays as it was before you started editing." : "What you've written here won't be saved."}</p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button type="button" autoFocus onClick={() => setConfirmDiscard(false)} className="min-h-11 flex-1 rounded-xl border border-line bg-raised px-4 text-sm font-medium text-fg-soft sm:flex-none">Keep editing</button>
+                      <button type="button" onClick={closeEditor} className="min-h-11 flex-1 rounded-xl bg-danger-solid px-4 text-sm font-semibold text-white sm:flex-none">Discard</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <button type="button" onClick={requestCloseEditor} className="flex-1 rounded-xl border border-line bg-raised py-3 text-sm font-medium text-fg-soft">Cancel</button>
+                    <button disabled={saveMutation.isPending || uploading !== null} className="flex flex-[1.4] items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white transition hover:bg-brand-hover disabled:opacity-60">{saveMutation.isPending ? "Saving…" : <><Check size={16} />{editor.id ? "Save changes" : "Save memory"}</>}</button>
+                  </div>
+                )}
               </div>
             </motion.form>
           </motion.div>
@@ -1244,7 +1387,12 @@ export function MapWorkspace() {
       {needsSound && selectedPin && !selectedPin.audio_url?.includes("youtube") && !selectedPin.audio_url?.includes("spotify") && !editor && (
         <button onClick={() => void enableSound()} className="fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full bg-inverse px-5 py-3 text-sm font-semibold text-inverse-fg shadow-card md:bottom-10">Tap to enable music</button>
       )}
-      {toast && <div role={toastError ? "alert" : "status"} className={`fixed bottom-20 left-1/2 z-[60] -translate-x-1/2 rounded-xl px-4 py-3 text-sm shadow-card md:bottom-6 ${toastError ? "bg-danger-solid text-white" : "bg-inverse text-inverse-fg"}`}>{toast}</div>}
+      {toast && (
+        <div role={toast.error ? "alert" : "status"} className={`fixed bottom-20 left-1/2 z-[60] flex max-w-[calc(100vw-24px)] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2 text-sm shadow-card md:bottom-6 ${toast.error ? "bg-danger-solid text-white" : "bg-inverse text-inverse-fg"}`}>
+          <span className="py-1">{toast.message}</span>
+          {toast.action && <button type="button" onClick={toast.action.run} className="-mr-2 min-h-11 shrink-0 rounded-lg px-3 font-semibold underline underline-offset-2">{toast.action.label}</button>}
+        </div>
+      )}
       {publicLink && <div className="sr-only" aria-live="polite">Public collection link: {publicLink}</div>}
     </main>
   );

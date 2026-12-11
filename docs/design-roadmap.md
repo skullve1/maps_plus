@@ -21,7 +21,7 @@ Re-run `/impeccable critique src/components/map-workspace.tsx` after each pass a
   - Make the editor a proper dialog with focus trap and restore, and move focus to the details panel when a pin opens.
   - Give the color swatches names, make touch targets at least 44px, and add an `h1`.
   - *Landed 2026-12-11.* New tokens: `fg-muted` is 4.6:1 or better on every surface in both themes, and `brand-fg` was darkened in light mode for the same reason. `fg-faint` is now for decoration only. Small controls use the `.touch-target` class in `globals.css` to grow their hit area. Dialogs use `src/hooks/use-focus-trap.ts` (mark the first field with `data-autofocus`, not `autoFocus`).
-- [ ] **2. `/impeccable harden`: protect people's work.** F4, F8, F9, F32, F31, F11, F23
+- [x] **2. `/impeccable harden`: protect people's work.** F4, F8, F9, F32, F31, F11, F23
   - Add a check before discarding a draft, or autosave it.
   - Add undo after dragging a pin.
   - Use a named delete confirmation or a soft delete.
@@ -29,6 +29,7 @@ Re-run `/impeccable critique src/components/map-workspace.tsx` after each pass a
   - Show errors inline, and give the search error an actionable message.
   - Disable the upload buttons in demo mode.
   - Set the theme before first paint with an inline head script.
+  - *Landed 2026-12-11.* Closing a changed draft (X, Cancel or Escape) asks first; an untouched draft closes right away. Dragging a pin shows a toast with Undo. Delete moved to the bottom of the details panel, with a confirmation that names the memory. Toasts clear their previous timer and can carry one action. Editor errors show next to the field (or above Save for server errors), and the search error has a Try again button. In demo mode the song upload buttons are disabled with a hint to paste a link. Also fixed two older bugs: a malformed link made `pinInputSchema.safeParse` throw instead of returning an error (`src/lib/validation.ts`), and moving a demo pin dropped its photo.
 - [ ] **3. `/impeccable shape`: make it feel like memories.** F5, F10, F14, F15, F16, F2, F3, F21, F33
   - Add a memory date, shown in the card and the list and sortable.
   - Give the demo pins a song and an album.

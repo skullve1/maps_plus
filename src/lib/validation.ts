@@ -11,6 +11,16 @@ function isUrl(value: string) {
   }
 }
 
+// Never throws: .url() failing does not stop later refinements, so a bare new URL() here would
+// make safeParse throw on a malformed link instead of returning an issue.
+function isHttpUrl(value: string) {
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
 const albumUrlSchema = z
   .string()
   .trim()
@@ -44,7 +54,7 @@ export const pinInputSchema = z.object({
     .trim()
     .max(2000)
     .url()
-    .refine((value) => ["http:", "https:"].includes(new URL(value).protocol))
+    .refine(isHttpUrl, "Links must start with http:// or https://.")
     .nullable()
     .default(null),
   audio_path: z.string().max(500).nullable().default(null),
@@ -53,7 +63,7 @@ export const pinInputSchema = z.object({
     .trim()
     .max(2000)
     .url()
-    .refine((value) => ["http:", "https:"].includes(new URL(value).protocol))
+    .refine(isHttpUrl, "Links must start with http:// or https://.")
     .nullable()
     .default(null),
   album: z.array(albumItemSchema).max(maxAlbumItems).default([]),
