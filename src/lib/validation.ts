@@ -11,6 +11,16 @@ function isUrl(value: string) {
   }
 }
 
+// Never throws: .url() failing does not stop later refinements, so a bare new URL() here would
+// make safeParse throw on a malformed link instead of returning an issue.
+function isHttpUrl(value: string) {
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
 const albumUrlSchema = z
   .string()
   .trim()
@@ -34,6 +44,15 @@ export const pinInputSchema = z.object({
   title: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500).default(""),
   place_name: z.string().trim().max(160).nullable().default(null),
+  memory_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a full date.")
+    .refine((value) => {
+      const date = new Date(`${value}T00:00:00Z`);
+      return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) && value >= "1000-01-01" && value <= "2999-12-31";
+    }, "Use a real date.")
+    .nullable()
+    .default(null),
   lat: z.number().finite().min(-90).max(90),
   lng: z.number().finite().min(-180).max(180),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
@@ -44,7 +63,7 @@ export const pinInputSchema = z.object({
     .trim()
     .max(2000)
     .url()
-    .refine((value) => ["http:", "https:"].includes(new URL(value).protocol))
+    .refine(isHttpUrl, "Links must start with http:// or https://.")
     .nullable()
     .default(null),
   audio_path: z.string().max(500).nullable().default(null),
@@ -53,7 +72,7 @@ export const pinInputSchema = z.object({
     .trim()
     .max(2000)
     .url()
-    .refine((value) => ["http:", "https:"].includes(new URL(value).protocol))
+    .refine(isHttpUrl, "Links must start with http:// or https://.")
     .nullable()
     .default(null),
   album: z.array(albumItemSchema).max(maxAlbumItems).default([]),
@@ -67,6 +86,11 @@ export const collectionInputSchema = z.object({
 
 export const geocodeQuerySchema = z.object({
   q: z.string().trim().min(2).max(120)
+});
+
+export const reverseGeocodeQuerySchema = z.object({
+  lat: z.coerce.number().finite().min(-90).max(90),
+  lng: z.coerce.number().finite().min(-180).max(180)
 });
 
 export type ValidPinInput = z.infer<typeof pinInputSchema>;

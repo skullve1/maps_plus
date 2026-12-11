@@ -39,8 +39,8 @@ export function SharedMap({ token }: { token: string }) {
         />
       )}
       <header className="absolute left-4 top-4 z-20 rounded-2xl bg-raised/95 p-4 shadow-card sm:left-6 sm:top-6">
-        <Link href="/" className="mb-3 flex items-center gap-1.5 text-xs text-brand-fg"><ArrowLeft size={14} />Map of Memories</Link>
-        <p className="text-[10px] uppercase tracking-[.18em] text-fg-muted">A collection, shared with you</p>
+        <Link href="/" className="touch-target mb-3 flex items-center gap-1.5 text-xs text-brand-fg"><ArrowLeft size={14} />Map of Memories</Link>
+        <p className="text-xs uppercase tracking-[.16em] text-fg-muted">A collection, shared with you</p>
         <h1 className="mt-1 font-serif text-xl text-fg">{query.data?.collection.name ?? "Shared map"}</h1>
         <p className="mt-1 text-xs text-fg-muted">{query.data ? `${query.data.pins.length} saved places` : query.isLoading ? "Loading memories…" : ""}</p>
       </header>
@@ -49,7 +49,7 @@ export function SharedMap({ token }: { token: string }) {
           {selected.image_url
             ? <div className="relative h-44"><Image src={selected.image_url} alt={`Photo for ${selected.title}`} fill sizes="350px" unoptimized className="object-cover" /></div>
             : <div className="grid h-32 place-items-center bg-sunken text-brand-fg"><MapPin /></div>}
-          <div className="p-5"><button className="float-right text-fg-muted" onClick={() => setSelected(null)} aria-label="Close memory">×</button><h2 className="font-serif text-2xl">{selected.title}</h2>{selected.place_name && <p className="mt-1 text-xs text-fg-muted">{selected.place_name}</p>}<p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-fg-soft">{selected.description}</p>{selected.audio_url && <audio controls src={selected.audio_url} className="mt-4 w-full" />}{selected.album && selected.album.length > 0 && <AlbumView key={selected.id} album={selected.album} pinTitle={selected.title} />}</div>
+          <div className="p-5"><button className="touch-target float-right text-fg-muted" onClick={() => setSelected(null)} aria-label="Close memory">×</button><h2 className="font-serif text-2xl">{selected.title}</h2>{selected.place_name && <p className="mt-1 text-xs text-fg-muted">{selected.place_name}</p>}<p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-fg-soft">{selected.description}</p>{selected.audio_url && <audio controls src={selected.audio_url} className="mt-4 w-full" />}{selected.album && selected.album.length > 0 && <AlbumView key={selected.id} album={selected.album} pinTitle={selected.title} />}</div>
         </aside>
       )}
       {query.error && <div role="alert" className="absolute left-1/2 top-1/2 z-30 -translate-x-1/2 rounded-2xl bg-raised p-6 text-center text-sm text-danger shadow-card">{query.error.message}</div>}

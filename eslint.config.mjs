@@ -4,7 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 const config = tseslint.config(
-  { ignores: [".next/**", "node_modules/**", "next-env.d.ts", "public/maplibre-gl-worker.mjs"] },
+  { ignores: [".next/**", "node_modules/**", "next-env.d.ts", "public/maplibre-gl-worker.mjs", ".claude/**", ".impeccable/**"] },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   reactHooks.configs.flat.recommended,
