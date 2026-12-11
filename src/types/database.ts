@@ -21,6 +21,8 @@ export type MemoryPin = {
   title: string;
   description: string;
   place_name: string | null;
+  /** The day the memory happened (YYYY-MM-DD), chosen by the user. */
+  memory_date: string | null;
   lat: number;
   lng: number;
   color: string;
@@ -41,6 +43,7 @@ export type PinInput = Pick<
   | "title"
   | "description"
   | "place_name"
+  | "memory_date"
   | "lat"
   | "lng"
   | "color"

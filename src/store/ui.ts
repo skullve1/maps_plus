@@ -32,10 +32,12 @@ export const useUIStore = create<UIState>()(
       mapTheme: "system",
       pinStyle: "teardrop",
       hudStyle: "sage",
-      autoplay: true,
+      // Opt-in: songs only play when the person presses play, unless they turn this on.
+      autoplay: false,
       volume: 0.7,
       muted: false,
-      showPublicPins: true,
+      // Opt-in: strangers' public memories stay off the map until the person asks for them.
+      showPublicPins: false,
       setSelectedPinId: (selectedPinId) => set({ selectedPinId }),
       setMapTheme: (mapTheme) => set({ mapTheme }),
       setPinStyle: (pinStyle) => set({ pinStyle }),
@@ -48,6 +50,12 @@ export const useUIStore = create<UIState>()(
     {
       name: "map-of-memories-player",
       storage: createJSONStorage(() => localStorage),
+      // v1 made autoplay and public pins opt-in. Saved v0 values were the old "on" defaults, so reset them once.
+      version: 1,
+      migrate: (persisted, version) => {
+        const state = (persisted ?? {}) as Partial<UIState>;
+        return version < 1 ? { ...state, autoplay: false, showPublicPins: false } : state;
+      },
       partialize: ({ autoplay, volume, muted, mapTheme, pinStyle, hudStyle, showPublicPins }) => ({
         autoplay, volume, muted, mapTheme, pinStyle, hudStyle, showPublicPins
       })

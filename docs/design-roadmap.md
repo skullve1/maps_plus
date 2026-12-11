@@ -30,7 +30,7 @@ Re-run `/impeccable critique src/components/map-workspace.tsx` after each pass a
   - Disable the upload buttons in demo mode.
   - Set the theme before first paint with an inline head script.
   - *Landed 2026-12-11.* Closing a changed draft (X, Cancel or Escape) asks first; an untouched draft closes right away. Dragging a pin shows a toast with Undo. Delete moved to the bottom of the details panel, with a confirmation that names the memory. Toasts clear their previous timer and can carry one action. Editor errors show next to the field (or above Save for server errors), and the search error has a Try again button. In demo mode the song upload buttons are disabled with a hint to paste a link. Also fixed two older bugs: a malformed link made `pinInputSchema.safeParse` throw instead of returning an error (`src/lib/validation.ts`), and moving a demo pin dropped its photo.
-- [ ] **3. `/impeccable shape`: make it feel like memories.** F5, F10, F14, F15, F16, F2, F3, F21, F33
+- [x] **3. `/impeccable shape`: make it feel like memories.** F5, F10, F14, F15, F16, F2, F3, F21, F33
   - Add a memory date, shown in the card and the list and sortable.
   - Give the demo pins a song and an album.
   - Reverse-geocode a map click to prefill the place.
@@ -39,6 +39,8 @@ Re-run `/impeccable critique src/components/map-workspace.tsx` after each pass a
   - Make "search to pin" optional, and show "Your memories" in search.
   - Turn public pins off by default.
   - Make autoplay opt-in.
+  - *Landed 2026-12-11.* New optional `memory_date` column (migration `20261211120000_pin_memory_date.sql`, **not yet applied to the cloud database**), shown in the card, the list and search, with a Newest / Oldest / Recently added sort. Demo pins have public-domain songs (Satie, Debussy, from Wikimedia Commons) and albums, and older saved demo data is upgraded in place. A map click names the spot through `/api/search?lat=&lng=` (Photon reverse). The editor has When and Where side by side, one Photos strip (first is the cover, "Make cover" swaps without losing the old one) and one Songs list (first plays when it opens); color, collection and public sit behind "More details". Search results fly to the place and offer "Pin a memory here"; "Your memories" matches show above places. The UI store moved to version 1, which turns autoplay and strangers' pins off once for existing users; the globe button hides when there are no public pins.
+  - Known gap: the first song has no title field, so it shows its file name. The shared-map page doesn't show the date yet.
 - [ ] **4. `/impeccable typeset`: keepsake typography.** F37, F13
   - Load a deliberate serif and sans pair via `next/font`.
   - Remove the coordinates clutter.

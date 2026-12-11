@@ -15,7 +15,7 @@ import Link from "next/link";
 import { AlbumView } from "@/components/album-view";
 import { MemoryMap } from "@/components/memory-map";
 import { createClient } from "@/lib/supabase/client";
-import { demoCollections, demoPins } from "@/lib/demo";
+import { demoCollections, demoPins, upgradeDemoPins } from "@/lib/demo";
 import { downloadPins } from "@/lib/export";
 import { useUIStore } from "@/store/ui";
 import type { HudStyle, PinStyle } from "@/store/ui";
@@ -29,21 +29,67 @@ type SearchResult = Point & { label: string; placeName: string };
 type Dataset = { pins: MemoryPin[]; publicPins?: MemoryPin[]; collections: Collection[] };
 type Draft = PinInput;
 type EditorState = { draft: Draft; id: string | null; initial: string };
+type SortOrder = "date-desc" | "date-asc" | "added";
 type ToastState = { message: string; error: boolean; action?: { label: string; run: () => void } };
-type FieldErrors = Partial<Record<"title" | "image_external_url" | "audio_url" | "form", string>>;
+type FieldErrors = Partial<Record<"title" | "memory_date" | "form", string>>;
 type SaveVariables = { input: Draft; id: string | null; quiet?: boolean };
 
 const fieldMessages: Record<string, string> = {
   title: "Give this memory a title.",
-  image_external_url: "That photo link doesn't look right. Use a full link that starts with https://.",
-  audio_url: "That song link doesn't look right. Use a full link that starts with https://.",
+  memory_date: "That date doesn't look right. Pick a day from the calendar.",
+  image_external_url: "The cover photo link doesn't look right. Remove it and add the photo again.",
+  audio_url: "The first song's link doesn't look right. Remove it and add the song again.",
   album: "One of the album links isn't a full web link. Remove it or paste it again."
 };
+
+function isWebLink(value: string) {
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+}
+
+function todayIso() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/** Formats a YYYY-MM-DD memory date for display. Parsed as UTC so it never shifts a day. */
+function formatMemoryDate(value: string | null | undefined, style: "long" | "short" = "long") {
+  if (!value) return null;
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  // Fixed English locale to match the rest of the interface (and render the same on server and client).
+  return date.toLocaleDateString("en-US", style === "long"
+    ? { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }
+    : { year: "numeric", month: "short", timeZone: "UTC" });
+}
+
+/** A readable name for a song link: the service, or the file name without extensions and underscores. */
+function songLabel(url: string | null | undefined) {
+  const kind = mediaKind(url);
+  if (kind.startsWith("youtube:")) return "YouTube video";
+  if (kind.startsWith("spotify:")) return `Spotify ${kind.slice(8).split("/")[0]}`;
+  if (!url) return "Song";
+  try {
+    const parsed = new URL(url);
+    const file = decodeURIComponent(parsed.pathname.split("/").filter(Boolean).at(-1) ?? "");
+    const name = file.replace(/(\.[a-z0-9]{2,4})+$/i, "").replace(/[_-]+/g, " ").trim();
+    return name || parsed.hostname;
+  } catch {
+    return "Song";
+  }
+}
+
+/** Sort key: the memory's own date, else the day it was saved. */
+const memoryDay = (pin: MemoryPin) => pin.memory_date ?? pin.created_at.slice(0, 10);
 
 function pinToInput(pin: MemoryPin, point: Point = pin): Draft {
   // Same image rule as beginEdit: a pin with only image_url (like the demo pins) keeps it as an external link.
   return {
     ...pin,
+    memory_date: pin.memory_date ?? null,
     lat: point.lat,
     lng: point.lng,
     image_external_url: pin.image_external_url ?? (pin.image_path ? null : pin.image_url),
@@ -55,6 +101,7 @@ const initialDraft = (point: Point, placeName: string | null = null): Draft => (
   title: placeName?.split(",")[0] ?? "",
   description: "",
   place_name: placeName,
+  memory_date: null,
   lat: point.lat,
   lng: point.lng,
   color: "#d8795b",
@@ -177,8 +224,15 @@ export function MapWorkspace() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [uploading, setUploading] = useState<"image" | "audio" | "album-image" | "album-audio" | null>(null);
+  const [uploading, setUploading] = useState<"photos" | "song" | null>(null);
   const [songLink, setSongLink] = useState("");
+  const [songLinkError, setSongLinkError] = useState("");
+  const [photoLink, setPhotoLink] = useState("");
+  const [photoLinkError, setPhotoLinkError] = useState("");
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
+  const [placeLookup, setPlaceLookup] = useState(false);
+  const [placeChip, setPlaceChip] = useState<(Point & { placeName: string }) | null>(null);
+  const [sortOrder, setSortOrder] = useState<SortOrder>("date-desc");
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playhead, setPlayhead] = useState(0);
@@ -190,10 +244,8 @@ export function MapWorkspace() {
   const [demoHydrated, setDemoHydrated] = useState(false);
   const [systemDark, setSystemDark] = useState(false);
   const selectedSearchResult = useRef(false);
-  const fileImageRef = useRef<HTMLInputElement>(null);
-  const fileAudioRef = useRef<HTMLInputElement>(null);
-  const albumImageRef = useRef<HTMLInputElement>(null);
-  const albumAudioRef = useRef<HTMLInputElement>(null);
+  const photoFilesRef = useRef<HTMLInputElement>(null);
+  const songFileRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const playerRef = useRef<Howl | null>(null);
   const playheadTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -221,11 +273,12 @@ export function MapWorkspace() {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (sidebarOpen) setSidebarOpen(false);
       else if (placingPin) setPlacingPin(false);
+      else if (placeChip) setPlaceChip(null);
       else if (selectedPinId) setSelectedPinId(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [lightbox, editor, sidebarOpen, placingPin, selectedPinId, setSelectedPinId]);
+  }, [lightbox, editor, sidebarOpen, placingPin, placeChip, selectedPinId, setSelectedPinId]);
 
   useEffect(() => {
     if (!showPublicPins && selectedPinId && !pins.some((pin) => pin.id === selectedPinId)) setSelectedPinId(null);
@@ -261,9 +314,6 @@ export function MapWorkspace() {
     const frame = requestAnimationFrame(() => detailHeadingRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [openedPinId]);
-  useEffect(() => {
-    setSongLink("");
-  }, [editorOpen]);
   const effectiveDark = mapTheme === "dark" || (mapTheme === "system" && systemDark);
 
   // Drive the whole UI's color tokens (globals.css light-dark()) from the same theme as the map.
@@ -308,7 +358,7 @@ export function MapWorkspace() {
       try {
         const parsed = JSON.parse(saved) as Dataset;
         if (Array.isArray(parsed.pins) && Array.isArray(parsed.collections)) {
-          queryClient.setQueryData(["memories"], parsed);
+          queryClient.setQueryData(["memories"], { ...parsed, pins: upgradeDemoPins(parsed.pins) });
         }
       } catch (error) {
         console.error("Could not read local demo memories", error);
@@ -373,7 +423,7 @@ export function MapWorkspace() {
   useEffect(() => {
     if (!enterPending || searching) return;
     setEnterPending(false);
-    if (suggestions[0]) chooseSearchResult(suggestions[0], true);
+    if (suggestions[0]) chooseSearchResult(suggestions[0]);
   }, [enterPending, searching, suggestions]);
 
   useEffect(() => {
@@ -387,7 +437,18 @@ export function MapWorkspace() {
     const notHidden = !pin.collection_id || !hiddenCollections.has(pin.collection_id);
     const matchesSearch = `${pin.title} ${pin.place_name ?? ""}`.toLowerCase().includes(filter.toLowerCase());
     return collectionVisible && notHidden && matchesSearch;
-  }), [pins, activeCollection, hiddenCollections, filter]);
+  }).sort((a, b) => sortOrder === "added"
+    ? b.created_at.localeCompare(a.created_at)
+    : sortOrder === "date-asc"
+      ? memoryDay(a).localeCompare(memoryDay(b))
+      : memoryDay(b).localeCompare(memoryDay(a))), [pins, activeCollection, hiddenCollections, filter, sortOrder]);
+
+  // The person's own memories that match the top search box, shown above place results.
+  const memoryMatches = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (term.length < 2) return [];
+    return pins.filter((pin) => `${pin.title} ${pin.place_name ?? ""} ${pin.description}`.toLowerCase().includes(term)).slice(0, 4);
+  }, [pins, search]);
 
   const mapPins = useMemo(
     () => showPublicPins && publicPins.length ? [...visiblePins, ...publicPins] : visiblePins,
@@ -413,10 +474,44 @@ export function MapWorkspace() {
     setSelectedPinId(null);
     setImagePreview(null);
     const draft = initialDraft(point, placeName);
-    setConfirmDiscard(false);
-    setFieldErrors({});
+    setPlaceChip(null);
+    resetEditorExtras();
     setEditor({ draft, id: null, initial: JSON.stringify(draft) });
   }, [setSelectedPinId]);
+
+  /** Clears the editor's side state (confirmations, errors, half-typed links) for a fresh open. */
+  function resetEditorExtras() {
+    setConfirmDiscard(false);
+    setFieldErrors({});
+    setShowMoreDetails(false);
+    setSongLink("");
+    setSongLinkError("");
+    setPhotoLink("");
+    setPhotoLinkError("");
+  }
+
+  /** Names a clicked spot (Where and Title) unless the person already typed something there. */
+  async function prefillPlace(point: Point) {
+    setPlaceLookup(true);
+    try {
+      const response = await fetch(`/api/search?lat=${point.lat}&lng=${point.lng}`);
+      if (!response.ok) return;
+      const data = (await response.json()) as { place: { name: string; placeName: string } | null };
+      const place = data.place;
+      if (!place) return;
+      setEditor((current) => {
+        if (!current || current.id !== null || current.draft.lat !== point.lat || current.draft.lng !== point.lng) return current;
+        const clean = JSON.stringify(current.draft) === current.initial;
+        const draft = { ...current.draft, title: current.draft.title || place.name, place_name: current.draft.place_name ?? place.placeName };
+        // Keep an untouched draft "clean" so closing it doesn't ask about changes the person never made.
+        return { ...current, draft, initial: clean ? JSON.stringify(draft) : current.initial };
+      });
+    } catch (error) {
+      console.error("Could not name this spot", error);
+    } finally {
+      setPlaceLookup(false);
+    }
+  }
 
   function clearFieldError(field: keyof FieldErrors) {
     setFieldErrors((current) => {
@@ -428,8 +523,7 @@ export function MapWorkspace() {
   }
 
   function openEditor(draft: Draft, id: string | null) {
-    setConfirmDiscard(false);
-    setFieldErrors({});
+    resetEditorExtras();
     setEditor({ draft, id, initial: JSON.stringify(draft) });
   }
 
@@ -608,133 +702,43 @@ export function MapWorkspace() {
     }
   }
 
-  function chooseSearchResult(result: SearchResult, create: boolean) {
+  /** Fly to a searched place and offer to pin a memory there, without opening the editor. */
+  function chooseSearchResult(result: SearchResult) {
     selectedSearchResult.current = search !== result.label;
     setSearch(result.label);
     setSuggestions([]);
     setSearchPoint({ lat: result.lat, lng: result.lng, nonce: Date.now() });
-    if (create) addAtPoint({ lat: result.lat, lng: result.lng }, result.placeName);
+    setSelectedPinId(null);
+    setPlaceChip({ lat: result.lat, lng: result.lng, placeName: result.placeName });
   }
 
-  async function upload(kind: "image" | "audio", file: File) {
-    if (!cloudEnabled) {
-      if (kind === "image") {
-        const compressed = await compressPhoto(file);
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error("Could not read this photo."));
-          reader.readAsDataURL(compressed);
-        });
-        setEditor((current) => current ? { ...current, draft: { ...current.draft, image_external_url: dataUrl, image_path: null } } : current);
-        setImagePreview(dataUrl);
-      } else {
-        throw new Error("Audio uploads need a connected Supabase account. You can paste a direct audio link instead.");
-      }
-      return;
-    }
-    setUploading(kind);
-    try {
-      const body = new FormData();
-      body.append("kind", kind);
-      body.append("file", kind === "image" ? await compressPhoto(file) : file, file.name);
-      const response = await fetch("/api/upload", { method: "POST", body });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Upload failed.");
-      if (kind === "image") {
-        setEditor((current) => current ? { ...current, draft: { ...current.draft, image_path: data.path, image_external_url: null } } : current);
-        setImagePreview(data.signedUrl);
-      } else {
-        setEditor((current) => current ? { ...current, draft: { ...current.draft, audio_path: data.path, audio_url: null } } : current);
-      }
-      showToast(kind === "image" ? "Photo uploaded" : "Track uploaded");
-    } finally {
-      setUploading(null);
-    }
+  /** Enter in the search box: open the first matching memory, else go to the first place. */
+  function chooseFirstSearchItem() {
+    if (memoryMatches[0]) focusPin(memoryMatches[0]);
+    else if (suggestions[0]) chooseSearchResult(suggestions[0]);
+  }
+
+  const readAsDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read this photo."));
+    reader.readAsDataURL(blob);
+  });
+
+  async function uploadToStorage(kind: "image" | "audio", file: Blob, name: string) {
+    const body = new FormData();
+    body.append("kind", kind);
+    body.append("file", file, name);
+    const response = await fetch("/api/upload", { method: "POST", body });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error ?? "Upload failed.");
+    return data as { path: string; signedUrl: string };
   }
 
   function appendAlbum(items: AlbumItem[]) {
     setEditor((current) => current
       ? { ...current, draft: { ...current.draft, album: [...(current.draft.album ?? []), ...items].slice(0, maxAlbumItems) } }
       : current);
-  }
-
-  async function addAlbumPhotos(files: File[]) {
-    const room = maxAlbumItems - (editor?.draft.album?.length ?? 0);
-    if (room <= 0) throw new Error(`An album holds up to ${maxAlbumItems} items.`);
-    setUploading("album-image");
-    try {
-      const added: AlbumItem[] = [];
-      for (const file of files.slice(0, room)) {
-        const id = crypto.randomUUID();
-        const title = file.name.replace(/\.[^.]+$/, "").slice(0, 80);
-        if (cloudEnabled) {
-          const body = new FormData();
-          body.append("kind", "image");
-          body.append("file", await compressPhoto(file), file.name);
-          const response = await fetch("/api/upload", { method: "POST", body });
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error ?? "Upload failed.");
-          added.push({ id, kind: "image", title, path: data.path, url: data.signedUrl });
-        } else {
-          const compressed = await compressPhoto(file, 1200, 0.74);
-          const url = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = () => reject(new Error("Could not read this photo."));
-            reader.readAsDataURL(compressed);
-          });
-          added.push({ id, kind: "image", title, path: null, url });
-        }
-      }
-      appendAlbum(added);
-      if (files.length > room) showToast(`Only ${room} more item${room === 1 ? "" : "s"} fit in the album.`, true);
-    } finally {
-      setUploading(null);
-    }
-  }
-
-  async function addAlbumSongFile(file: File) {
-    if (!cloudEnabled) throw new Error("Song uploads need a connected Supabase account. You can paste a link instead.");
-    if ((editor?.draft.album?.length ?? 0) >= maxAlbumItems) throw new Error(`An album holds up to ${maxAlbumItems} items.`);
-    setUploading("album-audio");
-    try {
-      const body = new FormData();
-      body.append("kind", "audio");
-      body.append("file", file, file.name);
-      const response = await fetch("/api/upload", { method: "POST", body });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Upload failed.");
-      appendAlbum([{ id: crypto.randomUUID(), kind: "audio", title: file.name.replace(/\.[^.]+$/, "").slice(0, 80), path: data.path, url: data.signedUrl }]);
-    } finally {
-      setUploading(null);
-    }
-  }
-
-  function addAlbumSongLink() {
-    const link = songLink.trim();
-    if (!link) return;
-    if (mediaKind(link) === "none") {
-      showToast("Paste a direct audio, YouTube or Spotify link.", true);
-      return;
-    }
-    if ((editor?.draft.album?.length ?? 0) >= maxAlbumItems) {
-      showToast(`An album holds up to ${maxAlbumItems} items.`, true);
-      return;
-    }
-    appendAlbum([{ id: crypto.randomUUID(), kind: "audio", title: "", path: null, url: link }]);
-    setSongLink("");
-  }
-
-  function handleAlbumFiles(kind: "image" | "audio", event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
-    if (!files.length) return;
-    const task = kind === "image" ? addAlbumPhotos(files) : addAlbumSongFile(files[0]);
-    void task.catch((error: unknown) => {
-      setUploading(null);
-      showToast(error instanceof Error ? error.message : "Upload failed.", true);
-    });
   }
 
   function updateAlbumItem(id: string, change: Partial<AlbumItem> | null) {
@@ -749,7 +753,8 @@ export function MapWorkspace() {
       : current);
   }
 
-  function setAsTitlePhoto(item: AlbumItem) {
+  // Photos: the cover is the pin's image_* fields; every other photo lives in the album.
+  function applyCover(item: Pick<AlbumItem, "path" | "url">) {
     setEditor((current) => current
       ? {
         ...current,
@@ -759,14 +764,147 @@ export function MapWorkspace() {
       }
       : current);
     setImagePreview(item.url);
-    showToast("Title photo updated");
   }
 
-  function handleFile(kind: "image" | "audio", event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+  /** Swap a photo into the cover. The old cover moves into the album, so no photo is lost (or deleted from storage on save). */
+  function makeCover(item: AlbumItem) {
+    if (!editor) return;
+    const { image_path, image_external_url } = editor.draft;
+    const oldCover: AlbumItem | null = image_path || image_external_url
+      ? { id: crypto.randomUUID(), kind: "image", title: "", path: image_path, url: (image_path ? imagePreview : image_external_url) ?? null }
+      : null;
+    setEditor({
+      ...editor,
+      draft: {
+        ...editor.draft,
+        ...(item.path ? { image_path: item.path, image_external_url: null } : { image_path: null, image_external_url: item.url }),
+        album: [...(oldCover ? [oldCover] : []), ...(editor.draft.album ?? []).filter((entry) => entry.id !== item.id)]
+      }
+    });
+    setImagePreview(item.url);
+  }
+
+  /** Remove the cover; the next photo in the album (if any) becomes the cover. */
+  function removeCover() {
+    if (!editor) return;
+    const next = (editor.draft.album ?? []).find((item) => item.kind === "image");
+    setEditor({
+      ...editor,
+      draft: {
+        ...editor.draft,
+        ...(next
+          ? next.path ? { image_path: next.path, image_external_url: null } : { image_path: null, image_external_url: next.url }
+          : { image_path: null, image_external_url: null }),
+        album: (editor.draft.album ?? []).filter((item) => item.id !== next?.id)
+      }
+    });
+    setImagePreview(next?.url ?? null);
+  }
+
+  async function addPhotoFiles(files: File[]) {
+    const hasCover = Boolean(editor?.draft.image_path || editor?.draft.image_external_url);
+    const room = maxAlbumItems - (editor?.draft.album?.length ?? 0) + (hasCover ? 0 : 1);
+    if (room <= 0) throw new Error(`A memory holds up to ${maxAlbumItems} photos and songs.`);
+    setUploading("photos");
+    try {
+      const added: AlbumItem[] = [];
+      for (const file of files.slice(0, room)) {
+        const title = file.name.replace(/\.[^.]+$/, "").slice(0, 80);
+        if (cloudEnabled) {
+          const data = await uploadToStorage("image", await compressPhoto(file), file.name);
+          added.push({ id: crypto.randomUUID(), kind: "image", title, path: data.path, url: data.signedUrl });
+        } else {
+          added.push({ id: crypto.randomUUID(), kind: "image", title, path: null, url: await readAsDataUrl(await compressPhoto(file, 1200, 0.74)) });
+        }
+      }
+      const [first, ...rest] = added;
+      if (!hasCover && first) {
+        applyCover(first);
+        appendAlbum(rest);
+      } else {
+        appendAlbum(added);
+      }
+      if (files.length > room) showToast(`Only ${room} more photo${room === 1 ? "" : "s"} fit in this memory.`, true);
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  function addPhotoLink() {
+    const link = photoLink.trim();
+    if (!link) return;
+    if (!isWebLink(link)) {
+      setPhotoLinkError("Paste a full photo link that starts with https://.");
+      return;
+    }
+    if (!editor) return;
+    if (!editor.draft.image_path && !editor.draft.image_external_url) applyCover({ path: null, url: link });
+    else if ((editor.draft.album?.length ?? 0) >= maxAlbumItems) {
+      setPhotoLinkError(`A memory holds up to ${maxAlbumItems} photos and songs.`);
+      return;
+    } else appendAlbum([{ id: crypto.randomUUID(), kind: "image", title: "", path: null, url: link }]);
+    setPhotoLink("");
+    setPhotoLinkError("");
+  }
+
+  // Songs: the first song is the pin's audio_* fields (it plays when the memory opens); more songs live in the album.
+  async function addSongFile(file: File) {
+    if (!cloudEnabled) throw new Error("Uploading song files needs an account. Paste a song link instead.");
+    if (!editor) return;
+    const title = file.name.replace(/\.[^.]+$/, "").slice(0, 80);
+    const isFirst = !editor.draft.audio_path && !editor.draft.audio_url;
+    if (!isFirst && (editor.draft.album?.length ?? 0) >= maxAlbumItems) throw new Error(`A memory holds up to ${maxAlbumItems} photos and songs.`);
+    setUploading("song");
+    try {
+      const data = await uploadToStorage("audio", file, file.name);
+      if (isFirst) setEditor((current) => current ? { ...current, draft: { ...current.draft, audio_path: data.path, audio_url: null } } : current);
+      else appendAlbum([{ id: crypto.randomUUID(), kind: "audio", title, path: data.path, url: data.signedUrl }]);
+      showToast("Song uploaded");
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  function addSongLink() {
+    const link = songLink.trim();
+    if (!link || !editor) return;
+    if (mediaKind(link) === "none") {
+      setSongLinkError("Paste a link to an audio file, a YouTube video or a Spotify track.");
+      return;
+    }
+    if (!editor.draft.audio_path && !editor.draft.audio_url) {
+      setEditor({ ...editor, draft: { ...editor.draft, audio_url: link, audio_path: null } });
+    } else if ((editor.draft.album?.length ?? 0) >= maxAlbumItems) {
+      setSongLinkError(`A memory holds up to ${maxAlbumItems} photos and songs.`);
+      return;
+    } else {
+      appendAlbum([{ id: crypto.randomUUID(), kind: "audio", title: "", path: null, url: link }]);
+    }
+    setSongLink("");
+    setSongLinkError("");
+  }
+
+  /** Remove the first song; the next song in the album (if any) moves up to play first. */
+  function removeFirstSong() {
+    if (!editor) return;
+    const next = (editor.draft.album ?? []).find((item) => item.kind === "audio");
+    setEditor({
+      ...editor,
+      draft: {
+        ...editor.draft,
+        audio_path: next?.path ?? null,
+        audio_url: next && !next.path ? next.url : null,
+        album: (editor.draft.album ?? []).filter((item) => item.id !== next?.id)
+      }
+    });
+  }
+
+  function handleMediaFiles(kind: "photos" | "song", event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (!file) return;
-    void upload(kind, file).catch((error: unknown) => {
+    if (!files.length) return;
+    const task = kind === "photos" ? addPhotoFiles(files) : addSongFile(files[0]);
+    void task.catch((error: unknown) => {
       setUploading(null);
       showToast(error instanceof Error ? error.message : "Upload failed.", true);
     });
@@ -778,6 +916,7 @@ export function MapWorkspace() {
         title: pin.title,
         description: pin.description,
         place_name: pin.place_name,
+        memory_date: pin.memory_date ?? null,
         lat: pin.lat,
         lng: pin.lng,
         color: pin.color,
@@ -805,11 +944,11 @@ export function MapWorkspace() {
       const errors: FieldErrors = {};
       for (const issue of parsed.error.issues) {
         const field = String(issue.path[0] ?? "");
-        if ((field === "title" || field === "image_external_url" || field === "audio_url") && !errors[field]) errors[field] = fieldMessages[field];
+        if ((field === "title" || field === "memory_date") && !errors[field]) errors[field] = fieldMessages[field];
         else if (!errors.form) errors.form = fieldMessages[field] ?? "Something in this memory needs a fix before it can be saved.";
       }
       setFieldErrors(errors);
-      const firstField = (["title", "image_external_url", "audio_url"] as const).find((field) => errors[field]);
+      const firstField = (["title", "memory_date"] as const).find((field) => errors[field]);
       if (firstField) editorRef.current?.querySelector<HTMLElement>(`[name="${firstField}"]`)?.focus();
       return;
     }
@@ -1006,6 +1145,7 @@ export function MapWorkspace() {
           onMapPlace={(point) => {
             setPlacingPin(false);
             addAtPoint(point);
+            void prefillPlace(point);
           }}
           onMovePin={movePin}
           satellite={satellite}
@@ -1024,16 +1164,28 @@ export function MapWorkspace() {
           <div className="relative">
             <div className="flex items-center gap-2 rounded-2xl bg-raised px-4 py-0.5 shadow-card ring-1 ring-black/[.03]">
               <Search size={18} className="shrink-0 text-fg-muted" />
-              <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setEnterPending(false); }} onKeyDown={(event) => { if (event.key === "Escape") { if (suggestions.length > 0) event.preventDefault(); setSuggestions([]); setEnterPending(false); } if (event.key === "Enter") { if (searching) setEnterPending(true); else if (suggestions[0]) chooseSearchResult(suggestions[0], true); } }} placeholder="Search a place or address" aria-label="Search for a place" className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none" />
-              {search && <button onClick={() => { setSearch(""); setSuggestions([]); setEnterPending(false); }} aria-label="Clear search" className="touch-target text-fg-muted"><X size={16} /></button>}
+              <input ref={searchRef} value={search} onChange={(event) => { setSearch(event.target.value); setEnterPending(false); }} onKeyDown={(event) => { if (event.key === "Escape") { if (suggestions.length > 0) event.preventDefault(); setSuggestions([]); setEnterPending(false); } if (event.key === "Enter") { if (memoryMatches.length || !searching) chooseFirstSearchItem(); else setEnterPending(true); } }} placeholder="Search your memories or a place" aria-label="Search your memories or a place" className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none" />
+              {search && <button onClick={() => { setSearch(""); setSuggestions([]); setEnterPending(false); setPlaceChip(null); }} aria-label="Clear search" className="touch-target text-fg-muted"><X size={16} /></button>}
             </div>
-            {search.trim().length >= 2 && (suggestions.length > 0 || searchError || searching) && (
-              <div className="absolute left-0 right-0 top-[calc(100%+8px)] overflow-hidden rounded-2xl bg-raised p-1.5 shadow-card">
+            {search.trim().length >= 2 && !placeChip && (memoryMatches.length > 0 || suggestions.length > 0 || searchError || searching) && (
+              <div className="absolute left-0 right-0 top-[calc(100%+8px)] max-h-[min(70dvh,520px)] overflow-y-auto rounded-2xl bg-raised p-1.5 shadow-card">
+                {memoryMatches.length > 0 && <div role="group" aria-labelledby="search-memories-label">
+                  <p id="search-memories-label" className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-[.16em] text-fg-muted">Your memories</p>
+                  {memoryMatches.map((pin) => (
+                    <button key={pin.id} type="button" onClick={() => focusPin(pin)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-hover">
+                      <span className="relative grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg" style={{ background: `${pin.color}24`, color: pin.color }}>
+                        {pin.image_url ? <Image className="object-cover" src={pin.image_url} alt="" fill sizes="36px" unoptimized /> : <MapPin size={16} fill="currentColor" />}
+                      </span>
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-fg">{pin.title}</span><span className="block truncate text-xs text-fg-muted">{[formatMemoryDate(pin.memory_date, "short"), pin.place_name].filter(Boolean).join(" · ") || "Open this memory"}</span></span>
+                    </button>
+                  ))}
+                </div>}
+                {(suggestions.length > 0 || searching || searchError) && memoryMatches.length > 0 && <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-[.16em] text-fg-muted">Places</p>}
                 {searchError && <div className="px-3 py-2" role="alert"><p className="text-sm text-danger">{searchError}</p><p className="mt-1 text-xs text-fg-muted">You can still drop a memory by hand with Add a memory.</p><button type="button" onClick={() => setSearchAttempt((value) => value + 1)} className="touch-target mt-2 text-sm font-semibold text-brand-fg underline">Try again</button></div>}
                 {searching && <p className="px-3 py-2 text-sm text-fg-muted" role="status">Searching…</p>}
                 {suggestions.map((result, index) => (
-                  <button key={`${result.label}-${index}`} onClick={() => chooseSearchResult(result, true)} className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-hover">
-                    <MapPin className="mt-0.5 shrink-0 text-brand-fg" size={17} /><span className="text-sm">{result.label}<span className="mt-0.5 block text-xs text-fg-muted">Jump to place and drop a memory</span></span>
+                  <button key={`${result.label}-${index}`} type="button" onClick={() => chooseSearchResult(result)} className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-hover">
+                    <Compass className="mt-0.5 shrink-0 text-brand-fg" size={17} /><span className="text-sm">{result.label}<span className="mt-0.5 block text-xs text-fg-muted">Show on the map</span></span>
                   </button>
                 ))}
               </div>
@@ -1050,7 +1202,7 @@ export function MapWorkspace() {
           >
             {effectiveDark ? <Sun size={19} /> : <Moon size={19} />}
           </button>
-          <button onClick={() => setShowPublicPins(!showPublicPins)} aria-pressed={showPublicPins} aria-label="Show public memories from others" title={showPublicPins ? "Hide public memories from others" : "Show public memories from others"} className={`relative grid h-11 w-11 place-items-center rounded-2xl shadow-card transition hover:-translate-y-0.5 ${showPublicPins ? "hud-accent text-white" : "hud-text bg-raised"}`}><Globe size={19} />{showPublicPins && publicPins.length > 0 && <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-accent px-1 text-center text-xs font-bold leading-5 text-white">{publicPins.length}</span>}</button>
+          {publicPins.length > 0 && <button onClick={() => setShowPublicPins(!showPublicPins)} aria-pressed={showPublicPins} aria-label="Show public memories from others" title={showPublicPins ? "Hide public memories from others" : "Show public memories from others"} className={`relative grid h-11 w-11 place-items-center rounded-2xl shadow-card transition hover:-translate-y-0.5 ${showPublicPins ? "hud-accent text-white" : "hud-text bg-raised"}`}><Globe size={19} />{showPublicPins && publicPins.length > 0 && <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-accent px-1 text-center text-xs font-bold leading-5 text-white">{publicPins.length}</span>}</button>}
           <button onClick={() => setSatellite((value) => !value)} aria-pressed={satellite} aria-label="Toggle satellite view" title={satellite ? "Switch to street map" : "Switch to satellite"} className={`grid h-11 w-11 place-items-center rounded-2xl shadow-card transition hover:-translate-y-0.5 ${satellite ? "hud-accent text-white" : "hud-text bg-raised"}`}><Layers size={19} /></button>
           <button
             onClick={() => { setSidebarOpen(true); setShowSettings(true); }}
@@ -1061,6 +1213,15 @@ export function MapWorkspace() {
           <button onClick={() => setSidebarOpen(true)} aria-label="Browse memories" title="Browse memories" className="hud-text hidden h-11 items-center gap-2 rounded-2xl bg-raised px-4 text-sm font-medium shadow-card transition hover:-translate-y-0.5 sm:flex"><MapIcon size={17} /><span>{pins.length}</span></button>
         </div>
       </header>
+
+      {placeChip && !placingPin && (
+        <div role="region" aria-label="Searched place" className="absolute bottom-24 left-1/2 z-10 flex w-[min(440px,calc(100vw-24px))] -translate-x-1/2 items-center gap-3 rounded-2xl bg-raised p-2 pl-4 shadow-card sm:bottom-[104px]">
+          <MapPin size={18} className="shrink-0 text-brand-fg" />
+          <span className="min-w-0 flex-1 truncate text-sm text-fg">{placeChip.placeName}</span>
+          <button type="button" onClick={() => addAtPoint({ lat: placeChip.lat, lng: placeChip.lng }, placeChip.placeName)} className="hud-accent min-h-11 shrink-0 rounded-xl px-4 text-sm font-semibold text-white">Pin a memory here</button>
+          <button type="button" aria-label="Dismiss this place" onClick={() => setPlaceChip(null)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-fg-muted hover:bg-sunken"><X size={18} /></button>
+        </div>
+      )}
 
       <button
         type="button"
@@ -1096,6 +1257,11 @@ export function MapWorkspace() {
               <div className="space-y-4 px-4 pt-4">
                 <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2.5"><Search size={16} className="text-fg-muted" /><input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter memories" aria-label="Filter memories" className="min-w-0 flex-1 bg-transparent text-base outline-none" /><SlidersHorizontal size={15} className="text-fg-faint" /></div>
                 <div className="flex items-center justify-between gap-2">
+                  <select aria-label="Sort memories" value={sortOrder} onChange={(event) => setSortOrder(event.target.value as SortOrder)} className="min-w-0 flex-1 rounded-xl border border-line bg-raised px-3 py-2.5 text-base text-fg-soft">
+                    <option value="date-desc">Newest memories</option>
+                    <option value="date-asc">Oldest memories</option>
+                    <option value="added">Recently added</option>
+                  </select>
                   <select aria-label="Filter by collection" value={activeCollection} onChange={(event) => setActiveCollection(event.target.value)} className="min-w-0 flex-1 rounded-xl border border-line bg-raised px-3 py-2.5 text-base text-fg-soft">
                     <option value="all">All collections</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
                   </select>
@@ -1113,7 +1279,7 @@ export function MapWorkspace() {
                     <span className="relative grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl" style={{ background: `${pin.color}24`, color: pin.color }}>
                       {pin.image_url ? <Image className="object-cover" src={pin.image_url} alt="" fill sizes="48px" unoptimized /> : <MapPin size={20} fill="currentColor" />}
                     </span>
-                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-fg">{pin.title}</span><span className="mt-1 block truncate text-xs text-fg-muted">{pin.place_name ?? `${pin.lat.toFixed(3)}, ${pin.lng.toFixed(3)}`}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-fg">{pin.title}</span><span className="mt-1 block truncate text-xs text-fg-muted">{[formatMemoryDate(pin.memory_date, "short"), pin.place_name].filter(Boolean).join(" · ") || "No place name yet"}</span></span>
                     {pin.audio_url && <Music2 size={15} className="shrink-0 text-fg-muted" />}
                     <ChevronRight size={16} className="shrink-0 text-fg-faint" />
                   </button>
@@ -1196,7 +1362,11 @@ export function MapWorkspace() {
             <div className="px-5 pb-7 pt-5 md:px-6">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[.16em] text-fg-muted"><span className="h-2 w-2 rounded-full" style={{ background: selectedPin.color }} />{isOwnPin ? collections.find((c) => c.id === selectedPin.collection_id)?.name ?? "A saved moment" : "Public memory"}{isOwnPin && selectedPin.is_public && <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-sunken px-2 py-0.5 tracking-normal text-brand-fg"><Globe size={10} />Public</span>}</div>
               <h2 id="memory-detail-title" ref={detailHeadingRef} tabIndex={-1} className="mt-2 rounded-md font-serif text-[26px] leading-tight text-fg outline-none">{selectedPin.title}</h2>
-              {selectedPin.place_name && <p className="mt-1.5 text-xs text-fg-muted">{selectedPin.place_name}</p>}
+              {(selectedPin.memory_date || selectedPin.place_name) && <p className="mt-1.5 text-sm text-fg-muted">
+                {selectedPin.memory_date && <time dateTime={selectedPin.memory_date}>{formatMemoryDate(selectedPin.memory_date)}</time>}
+                {selectedPin.memory_date && selectedPin.place_name && " · "}
+                {selectedPin.place_name}
+              </p>}
               {selectedPin.description && <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-fg-soft">{selectedPin.description}</p>}
               <div className="mt-3 text-xs text-fg-muted">{selectedPin.lat.toFixed(5)}°, {selectedPin.lng.toFixed(5)}°</div>
 
@@ -1259,13 +1429,28 @@ export function MapWorkspace() {
                 <input data-autofocus name="title" required maxLength={80} value={editor.draft.title} aria-invalid={Boolean(fieldErrors.title)} aria-describedby={fieldErrors.title ? "title-error" : undefined} onChange={(event) => { setEditor({ ...editor, draft: { ...editor.draft, title: event.target.value } }); clearFieldError("title"); }} placeholder="A moment worth keeping" className={`mt-1.5 w-full rounded-xl border bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg ${fieldErrors.title ? "border-danger" : "border-line"}`} />
               </label>
               {fieldErrors.title && <p id="title-error" className="mt-1.5 text-xs font-medium text-danger">{fieldErrors.title}</p>}
-              <label className="mt-3 block text-xs font-semibold text-fg-soft">Place name <span className="font-normal text-fg-muted">· optional</span>
-                <input maxLength={160} value={editor.draft.place_name ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, place_name: event.target.value || null } })} placeholder="Neighborhood, city" className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg" />
-              </label>
+              <div className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3">
+                <label className="block text-xs font-semibold text-fg-soft">When
+                  <input name="memory_date" type="date" max={todayIso()} value={editor.draft.memory_date ?? ""} aria-invalid={Boolean(fieldErrors.memory_date)} aria-describedby={fieldErrors.memory_date ? "date-error" : undefined} onChange={(event) => { setEditor({ ...editor, draft: { ...editor.draft, memory_date: event.target.value || null } }); clearFieldError("memory_date"); }} className={`mt-1.5 w-full rounded-xl border bg-raised px-3 py-3 text-base text-fg outline-none focus:border-brand-fg ${fieldErrors.memory_date ? "border-danger" : "border-line"}`} />
+                </label>
+                <label className="block text-xs font-semibold text-fg-soft">Where
+                  <input maxLength={160} value={editor.draft.place_name ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, place_name: event.target.value || null } })} placeholder={placeLookup ? "Finding this spot…" : "Neighborhood, city"} className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg" />
+                </label>
+              </div>
+              {fieldErrors.memory_date && <p id="date-error" className="mt-1.5 text-xs font-medium text-danger">{fieldErrors.memory_date}</p>}
               <label className="mt-3 block text-xs font-semibold text-fg-soft">A little note
-                <textarea rows={2} maxLength={500} value={editor.draft.description} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, description: event.target.value } })} placeholder="What happened here?" className="mt-1.5 w-full resize-none rounded-xl border border-line bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg" />
+                <textarea rows={3} maxLength={500} value={editor.draft.description} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, description: event.target.value } })} placeholder="What happened here?" className="mt-1.5 w-full resize-none rounded-xl border border-line bg-raised px-3.5 py-3 text-base text-fg outline-none focus:border-brand-fg" />
               </label>
-              <fieldset className="mt-4">
+              <button type="button" aria-expanded={showMoreDetails} aria-controls="editor-more-details" onClick={() => setShowMoreDetails((value) => !value)} className="mt-3 flex min-h-11 w-full items-center gap-2 rounded-xl px-1 text-left text-sm font-semibold text-fg-soft hover:text-fg">
+                <ChevronDown size={16} className={`shrink-0 transition-transform ${showMoreDetails ? "rotate-180" : ""}`} />
+                More details
+                {!showMoreDetails && <span className="ml-1 min-w-0 truncate text-xs font-normal text-fg-muted">
+                  <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-[-1px]" style={{ background: editor.draft.color }} />
+                  {collections.find((collection) => collection.id === editor.draft.collection_id)?.name ?? "No collection"}{cloudEnabled && editor.draft.is_public ? " · Public" : ""}
+                </span>}
+              </button>
+              {showMoreDetails && <div id="editor-more-details" className="pb-1">
+              <fieldset className="mt-2">
                 <legend className="text-xs font-semibold text-fg-soft">Pin color</legend>
                 <div className="mt-1 flex flex-wrap items-center">
                   {palette.map(({ name, value }) => {
@@ -1284,79 +1469,90 @@ export function MapWorkspace() {
                   </label>
                 </div>
               </fieldset>
+              <label className="mt-3 block text-xs font-semibold text-fg-soft">Collection
+                <select value={editor.draft.collection_id ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, collection_id: event.target.value || null } })} className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-base outline-none">
+                  <option value="">No collection</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
+                </select>
+              </label>
               {cloudEnabled && (
-                <label className="mt-4 flex cursor-pointer items-center gap-3 rounded-xl border border-line bg-raised px-3.5 py-3">
+                <label className="mt-3 flex cursor-pointer items-center gap-3 rounded-xl border border-line bg-raised px-3.5 py-3">
                   <Globe size={17} className="shrink-0 text-brand-fg" />
                   <span className="min-w-0 flex-1 text-xs font-semibold text-fg-soft">Public pin<span className="mt-0.5 block text-xs font-normal text-fg-muted">{editor.draft.is_public ? "Anyone signed in can see this pin, its photos and songs." : "Only you can see this pin."}</span></span>
                   <input type="checkbox" role="switch" checked={editor.draft.is_public} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, is_public: event.target.checked } })} className="h-5 w-9 shrink-0 cursor-pointer accent-brand-fg" />
                 </label>
               )}
-              <label className="mt-4 block text-xs font-semibold text-fg-soft">Collection
-                <select value={editor.draft.collection_id ?? ""} onChange={(event) => setEditor({ ...editor, draft: { ...editor.draft, collection_id: event.target.value || null } })} className="mt-1.5 w-full rounded-xl border border-line bg-raised px-3.5 py-3 text-base outline-none">
-                  <option value="">Unsorted</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
-                </select>
-              </label>
+              </div>}
+              </div>
 
-              </div>
-              <div className="mt-4 md:mt-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="min-w-0">
-                  <span className="text-xs font-semibold text-fg-soft">Title photo</span>
-                  <button type="button" disabled={uploading === "image"} onClick={() => fileImageRef.current?.click()} className="relative mt-1.5 flex h-24 w-full items-center justify-center gap-2 overflow-hidden rounded-xl border border-dashed border-line bg-raised text-xs text-fg-muted hover:bg-hover disabled:opacity-60">
-                    {imagePreview ? <Image src={imagePreview} alt="Selected photo preview" fill sizes="220px" unoptimized className="object-cover" /> : <><ImagePlus size={18} />{uploading === "image" ? "Uploading…" : "Upload photo"}</>}
-                  </button>
-                  <input ref={fileImageRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" onChange={(event) => handleFile("image", event)} />
-                  <input aria-label="Image URL" name="image_external_url" type="url" placeholder="Or paste image URL" value={editor.draft.image_external_url ?? ""} aria-invalid={Boolean(fieldErrors.image_external_url)} aria-describedby={fieldErrors.image_external_url ? "image-url-error" : undefined} onChange={(event) => { const value = event.target.value || null; setEditor({ ...editor, draft: { ...editor.draft, image_external_url: value, image_path: null } }); setImagePreview(value); clearFieldError("image_external_url"); }} className={`mt-2 w-full rounded-lg border bg-raised px-2.5 py-2 text-base outline-none ${fieldErrors.image_external_url ? "border-danger" : "border-line"}`} />
-                  {fieldErrors.image_external_url && <p id="image-url-error" className="mt-1.5 text-xs font-medium text-danger">{fieldErrors.image_external_url}</p>}
-                </div>
-                <div className="min-w-0">
-                  <span className="text-xs font-semibold text-fg-soft">Music</span>
-                  <button type="button" disabled={!cloudEnabled || uploading === "audio"} aria-describedby={cloudEnabled ? undefined : "demo-song-hint"} onClick={() => fileAudioRef.current?.click()} className="mt-1.5 flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-line bg-raised px-2 text-center text-xs text-fg-muted enabled:hover:bg-hover disabled:cursor-not-allowed disabled:bg-sunken">
-                    <Music2 size={18} />{!cloudEnabled ? "Paste a song link below" : uploading === "audio" ? "Uploading…" : editor.draft.audio_path ? "Track attached" : "Upload MP3 / WAV"}
-                  </button>
-                  <input ref={fileAudioRef} type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/aac,audio/flac" className="sr-only" onChange={(event) => handleFile("audio", event)} />
-                  <input aria-label="Audio URL" name="audio_url" type="url" placeholder="Audio, YouTube or Spotify URL" value={editor.draft.audio_url ?? ""} aria-invalid={Boolean(fieldErrors.audio_url)} aria-describedby={fieldErrors.audio_url ? "audio-url-error" : undefined} onChange={(event) => { setEditor({ ...editor, draft: { ...editor.draft, audio_url: event.target.value || null, audio_path: null } }); clearFieldError("audio_url"); }} className={`mt-2 w-full rounded-lg border bg-raised px-2.5 py-2 text-base outline-none ${fieldErrors.audio_url ? "border-danger" : "border-line"}`} />
-                  {fieldErrors.audio_url && <p id="audio-url-error" className="mt-1.5 text-xs font-medium text-danger">{fieldErrors.audio_url}</p>}
-                </div>
-              </div>
-              <div className="mt-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-fg-soft">Album <span className="font-normal text-fg-muted">· optional</span></span>
-                  <span className="text-xs text-fg-muted">{(editor.draft.album ?? []).length}/{maxAlbumItems}</span>
+              <div className="mt-5 md:mt-4">
+              <section aria-labelledby="photos-heading">
+                <div className="flex items-baseline justify-between">
+                  <h3 id="photos-heading" className="text-xs font-semibold text-fg-soft">Photos</h3>
+                  <span className="text-xs text-fg-muted">The first one is the cover</span>
                 </div>
                 <div className="no-scrollbar mt-1.5 flex gap-2 overflow-x-auto pb-1">
-                  <button type="button" disabled={uploading === "album-image"} onClick={() => albumImageRef.current?.click()} aria-label="Add photos" className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-line bg-raised text-fg-muted hover:bg-hover disabled:opacity-60">{uploading === "album-image" ? <span className="text-xs">…</span> : <ImagePlus size={18} />}</button>
+                  <button type="button" disabled={uploading === "photos"} onClick={() => photoFilesRef.current?.click()} className="flex h-24 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-line-strong bg-raised text-xs text-fg-muted enabled:hover:bg-hover disabled:opacity-60">{uploading === "photos" ? "Adding…" : <><ImagePlus size={20} />Add photos</>}</button>
+                  {(editor.draft.image_path || editor.draft.image_external_url) && (
+                    <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-sunken ring-2 ring-brand-fg">
+                      {(imagePreview ?? editor.draft.image_external_url) && <Image src={(imagePreview ?? editor.draft.image_external_url)!} alt="Cover photo" fill sizes="96px" unoptimized className="object-cover" />}
+                      <span className="absolute bottom-1 left-1 rounded-md bg-raised/95 px-1.5 py-0.5 text-xs font-semibold text-fg">Cover</span>
+                      <button type="button" aria-label="Remove cover photo" onClick={removeCover} className="touch-target absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-raised/95 text-danger"><X size={12} /></button>
+                    </div>
+                  )}
                   {(editor.draft.album ?? []).filter((item) => item.kind === "image").map((item) => (
-                    <div key={item.id} className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-sunken">
-                      {item.url && <img src={item.url} alt={item.title || "Album photo"} className="h-full w-full object-cover" />}
-                      <button type="button" aria-label="Remove photo" onClick={() => updateAlbumItem(item.id, null)} className="touch-target absolute right-0.5 top-0.5 grid h-6 w-6 place-items-center rounded-full bg-raised/90 text-danger"><X size={11} /></button>
-                      <button type="button" aria-label="Use as title photo" title="Use as title photo" onClick={() => setAsTitlePhoto(item)} className="touch-target absolute bottom-0.5 left-0.5 grid h-6 w-6 place-items-center rounded-full bg-raised/90 text-warn"><Star size={11} /></button>
+                    <div key={item.id} className="relative h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-sunken">
+                      {item.url && <img src={item.url} alt={item.title || "Photo"} className="h-full w-full object-cover" />}
+                      <button type="button" aria-label="Remove photo" onClick={() => updateAlbumItem(item.id, null)} className="touch-target absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-raised/95 text-danger"><X size={12} /></button>
+                      <button type="button" onClick={() => makeCover(item)} className="touch-target absolute bottom-1 left-1 flex items-center gap-1 rounded-md bg-raised/95 px-1.5 py-0.5 text-xs font-medium text-fg-soft"><Star size={11} />Make cover</button>
                     </div>
                   ))}
                 </div>
-                <input ref={albumImageRef} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" onChange={(event) => handleAlbumFiles("image", event)} />
-                {(editor.draft.album ?? []).some((item) => item.kind === "audio") && (
-                  <ul className="mt-2 space-y-1">
+                <input ref={photoFilesRef} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(event) => handleMediaFiles("photos", event)} />
+                <div className="mt-2 flex gap-2">
+                  <input aria-label="Photo link" type="url" value={photoLink} aria-invalid={Boolean(photoLinkError)} aria-describedby={photoLinkError ? "photo-link-error" : undefined} onChange={(event) => { setPhotoLink(event.target.value); setPhotoLinkError(""); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addPhotoLink(); } }} placeholder="Or paste a photo link" className={`min-w-0 flex-1 rounded-xl border bg-raised px-3 py-2.5 text-base outline-none focus:border-brand-fg ${photoLinkError ? "border-danger" : "border-line"}`} />
+                  <button type="button" onClick={addPhotoLink} disabled={!photoLink.trim()} className="min-h-11 shrink-0 rounded-xl border border-line bg-raised px-4 text-sm font-medium text-fg-soft enabled:hover:bg-hover disabled:opacity-50">Add</button>
+                </div>
+                {photoLinkError && <p id="photo-link-error" className="mt-1.5 text-xs font-medium text-danger">{photoLinkError}</p>}
+              </section>
+
+              <section aria-labelledby="songs-heading" className="mt-5">
+                <div className="flex items-baseline justify-between">
+                  <h3 id="songs-heading" className="text-xs font-semibold text-fg-soft">Songs</h3>
+                  <span className="text-xs text-fg-muted">The first one plays when it opens</span>
+                </div>
+                {(editor.draft.audio_url || editor.draft.audio_path || (editor.draft.album ?? []).some((item) => item.kind === "audio")) ? (
+                  <ul className="mt-1.5 space-y-1.5">
+                    {(editor.draft.audio_url || editor.draft.audio_path) && (
+                      <li className="flex min-h-11 items-center gap-2 rounded-xl bg-sunken px-3 py-1.5">
+                        <Music2 size={15} className="shrink-0 text-brand-fg" />
+                        <span className="min-w-0 flex-1 truncate text-sm text-fg">{editor.draft.audio_path ? "Uploaded song" : songLabel(editor.draft.audio_url)}</span>
+                        <span className="shrink-0 rounded-md bg-raised px-1.5 py-0.5 text-xs font-medium text-fg-muted">Plays first</span>
+                        <button type="button" aria-label="Remove first song" onClick={removeFirstSong} className="touch-target shrink-0 text-danger"><X size={15} /></button>
+                      </li>
+                    )}
                     {(editor.draft.album ?? []).filter((item) => item.kind === "audio").map((item) => (
-                      <li key={item.id} className="flex items-center gap-2 rounded-lg bg-sunken px-2.5 py-1.5">
-                        <Music2 size={14} className="shrink-0 text-brand-fg" />
-                        <input aria-label="Song title" maxLength={80} value={item.title} placeholder={item.path ? "Uploaded song" : "Song title"} onChange={(event) => updateAlbumItem(item.id, { title: event.target.value })} className="min-w-0 flex-1 bg-transparent text-base outline-none" />
-                        <button type="button" aria-label="Remove song" onClick={() => updateAlbumItem(item.id, null)} className="touch-target text-danger"><X size={14} /></button>
+                      <li key={item.id} className="flex min-h-11 items-center gap-2 rounded-xl bg-sunken px-3 py-1.5">
+                        <Music2 size={15} className="shrink-0 text-fg-muted" />
+                        <input aria-label="Song title" maxLength={80} value={item.title} placeholder={item.path ? "Uploaded song" : songLabel(item.url)} onChange={(event) => updateAlbumItem(item.id, { title: event.target.value })} className="min-w-0 flex-1 bg-transparent text-base outline-none" />
+                        <button type="button" aria-label="Remove song" onClick={() => updateAlbumItem(item.id, null)} className="touch-target shrink-0 text-danger"><X size={15} /></button>
                       </li>
                     ))}
                   </ul>
-                )}
+                ) : <p className="mt-1.5 rounded-xl border border-dashed border-line px-3 py-3 text-sm text-fg-muted">A song can bring a place right back. Add one below.</p>}
                 <div className="mt-2 flex gap-2">
-                  <button type="button" disabled={!cloudEnabled || uploading === "album-audio"} aria-describedby={cloudEnabled ? undefined : "demo-song-hint"} onClick={() => albumAudioRef.current?.click()} aria-label="Upload a song file" title={cloudEnabled ? "Upload a song file" : "Song uploads need an account. Paste a link instead."} className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-line bg-raised text-fg-muted enabled:hover:bg-hover disabled:cursor-not-allowed disabled:bg-sunken disabled:text-fg-faint">{uploading === "album-audio" ? <span className="text-xs">…</span> : <Music2 size={18} />}</button>
-                  <div className="flex h-16 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-raised px-3">
-                    <input aria-label="Song link" type="url" value={songLink} onChange={(event) => setSongLink(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addAlbumSongLink(); } }} placeholder="Or paste an audio, YouTube or Spotify link" className="min-w-0 flex-1 bg-transparent text-base outline-none" />
-                    <button type="button" onClick={addAlbumSongLink} aria-label="Add song link" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-brand text-white hover:bg-brand-hover"><Plus size={15} /></button>
-                  </div>
+                  <input aria-label="Song link" type="url" value={songLink} aria-invalid={Boolean(songLinkError)} aria-describedby={songLinkError ? "song-link-error" : cloudEnabled ? undefined : "demo-song-hint"} onChange={(event) => { setSongLink(event.target.value); setSongLinkError(""); }} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addSongLink(); } }} placeholder="Paste an audio, YouTube or Spotify link" className={`min-w-0 flex-1 rounded-xl border bg-raised px-3 py-2.5 text-base outline-none focus:border-brand-fg ${songLinkError ? "border-danger" : "border-line"}`} />
+                  <button type="button" onClick={addSongLink} disabled={!songLink.trim()} className="min-h-11 shrink-0 rounded-xl border border-line bg-raised px-4 text-sm font-medium text-fg-soft enabled:hover:bg-hover disabled:opacity-50">Add</button>
                 </div>
-                <input ref={albumAudioRef} type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/aac,audio/flac" className="sr-only" onChange={(event) => handleAlbumFiles("audio", event)} />
-              </div>
-              {!cloudEnabled && <p className="mt-3 flex items-start gap-1.5 text-xs leading-5 text-fg-muted"><CircleHelp size={14} className="mt-0.5 shrink-0" /><span id="demo-song-hint">In the demo, photos are saved in this browser. Uploading song files needs an account, so paste a song link instead.</span></p>}
-              {editor.draft.audio_path && <button type="button" onClick={() => setEditor({ ...editor, draft: { ...editor.draft, audio_path: null, audio_url: null } })} className="touch-target mt-2 text-xs text-danger underline">Remove uploaded audio</button>}
+                {songLinkError && <p id="song-link-error" className="mt-1.5 text-xs font-medium text-danger">{songLinkError}</p>}
+                {cloudEnabled ? (
+                  <>
+                    <button type="button" disabled={uploading === "song"} onClick={() => songFileRef.current?.click()} className="mt-2 flex min-h-11 items-center gap-2 rounded-xl px-1 text-sm font-medium text-brand-fg enabled:hover:underline disabled:opacity-60"><Music2 size={15} />{uploading === "song" ? "Uploading…" : "Or upload a song file"}</button>
+                    <input ref={songFileRef} type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,audio/mp4,audio/aac,audio/flac" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(event) => handleMediaFiles("song", event)} />
+                  </>
+                ) : (
+                  <p className="mt-2 flex items-start gap-1.5 text-xs leading-5 text-fg-muted"><CircleHelp size={14} className="mt-0.5 shrink-0" /><span id="demo-song-hint">In the demo, photos are saved in this browser. Uploading song files needs an account, so paste a song link instead.</span></p>
+                )}
+              </section>
               </div>
               </div>
               <div className="border-t border-line px-5 py-3.5 sm:px-7">
