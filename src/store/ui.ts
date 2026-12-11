@@ -32,8 +32,8 @@ export const useUIStore = create<UIState>()(
       mapTheme: "system",
       pinStyle: "teardrop",
       hudStyle: "sage",
-      // Opt-in: songs only play when the person presses play, unless they turn this on.
-      autoplay: false,
+      // A memory's first song fades in when it opens; people can turn this off in Settings.
+      autoplay: true,
       volume: 0.7,
       muted: false,
       // Opt-in: strangers' public memories stay off the map until the person asks for them.
@@ -50,11 +50,14 @@ export const useUIStore = create<UIState>()(
     {
       name: "map-of-memories-player",
       storage: createJSONStorage(() => localStorage),
-      // v1 made autoplay and public pins opt-in. Saved v0 values were the old "on" defaults, so reset them once.
-      version: 1,
+      // v1 made public pins opt-in (saved v0 values were the old "on" default) and briefly turned autoplay off.
+      // v2 restores autoplay as the default for anyone v1 turned it off for.
+      version: 2,
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<UIState>;
-        return version < 1 ? { ...state, autoplay: false, showPublicPins: false } : state;
+        if (version < 1) return { ...state, showPublicPins: false };
+        if (version < 2) return { ...state, autoplay: true };
+        return state;
       },
       partialize: ({ autoplay, volume, muted, mapTheme, pinStyle, hudStyle, showPublicPins }) => ({
         autoplay, volume, muted, mapTheme, pinStyle, hudStyle, showPublicPins
