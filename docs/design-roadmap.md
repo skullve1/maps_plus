@@ -13,13 +13,14 @@ Re-run `/impeccable critique src/components/map-workspace.tsx` after each pass a
 
 ## Plan (run in order)
 
-- [ ] **1. `/impeccable audit`: broken basics.** F1, F24, F25, F41, F42, F6, F35, F27, F38
+- [x] **1. `/impeccable audit`: broken basics.** F1, F24, F25, F41, F42, F6, F35, F27, F38
   - Move the global `font: inherit` reset into `@layer base`.
   - Darken the muted and faint text tokens.
   - Set a minimum text size of 12px, and 16px for inputs.
   - Color the dark-mode MapLibre attribution links.
   - Make the editor a proper dialog with focus trap and restore, and move focus to the details panel when a pin opens.
   - Give the color swatches names, make touch targets at least 44px, and add an `h1`.
+  - *Landed 2026-12-11.* New tokens: `fg-muted` is 4.6:1 or better on every surface in both themes, and `brand-fg` was darkened in light mode for the same reason. `fg-faint` is now for decoration only. Small controls use the `.touch-target` class in `globals.css` to grow their hit area. Dialogs use `src/hooks/use-focus-trap.ts` (mark the first field with `data-autofocus`, not `autoFocus`).
 - [ ] **2. `/impeccable harden`: protect people's work.** F4, F8, F9, F32, F31, F11, F23
   - Add a check before discarding a draft, or autosave it.
   - Add undo after dragging a pin.
